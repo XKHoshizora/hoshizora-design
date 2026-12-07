@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>组件接入回归</title>
+<style>body{font:14px/1.5 system-ui}#fixture{width:min(320px,95vw)}pre{white-space:pre-wrap}</style>
+</head><body>
+<h1>组件接入回归</h1><div id="fixture"></div><pre id="results"></pre>
+<script>
+(async function () {
+  const fixture = document.querySelector('#fixture'), output = document.querySelector('#results');
+  const nextFrame = () => new Promise(requestAnimationFrame);
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const assert = (condition, message) => { if (!condition) throw Error(message); };
+  async function until(check) {
+    const end = performance.now() + 7000;
+    while (!check()) { assert(performance.now() < end, '等待超时'); await sleep(20); }
+  }
+  function imageURL(color) {
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"><rect width="16" height="8" fill="' + color + '"/></svg>');
+  }
+  async function picture(url) {
+    const img = new Image(); img.src = url; await img.decode(); return img;
+  }
+  let failed = 0;
+  const [imageModule, typingModule] = await Promise.all([
+    import('../ai-image-loading/ai-image-loader.mjs'), import('../ai-typing-indicator/ai-typing-indicator.mjs')
+  ]);
+  async function test(name, run) {
+    const instances = [];
+    const host = document.createElement('div'); fixture.append(host);
+    function mount(Type, options) { const x = new Type(host, options); instances.push(x); return x; }
+    try {
+      await run(host, options => mount(imageModule.default, { loop: false, ...options }), options => mount(typingModule.default, options));
+      output.textContent += '通过　' + name + '\n';
+    } catch (error) {
+      failed++; output.textContent += '失败　' + name + '　' + error.message + '\n';
+    } finally {
+      for (const x of instances) x.destroy();
+      host.remove();
+    }
+  }
+  await test('原生模块默认导出及具名导出，经典脚本可并存', async host => {
+    assert(imageModule.default === imageModule.AiImageLoader && typingModule.default === typingModule.AiTypingIndicator, '导出不一致');
+    assert(!window.AiImageLoader && !window.AiTypingIndicator, 'ES 模块写入了全局');
+    for (const src of ['../ai-image-loading/ai-image-loader.js', '../ai-typing-indicator/ai-typing-indicator.js']) {
+      await new Promise((resolve, reject) => { const s = document.createElement('script'); s.onload = resolve; s.onerror = reject; s.src = src; document.head.append(s); });
+    }
+    const a = new window.AiImageLoader(host), b = new window.AiTypingIndicator(host);
+    try { assert(a.start() && b.el.isConnected, '经典入口不可用'); } finally { a.destroy(); b.destroy(); }
+  });
+  await test('主题随系统或最近的宿主类切换', (host, loader, indicator) => {
+    const a = loader(), b = indicator({ variant: 'dots' });
+    const read = () => [getComputedStyle(a.root).color, getComputedStyle(b.el).color, getComputedStyle(b.el.querySelector('.ati-bubble')).backgroundColor];
+    const same = (x, y) => x.every((v,i) => v === y[i]);
+    const automatic = read();
+    fixture.className = 'dark'; const dark = read();
+    host.className = 'light'; const light = read();
+    assert(dark.every((v,i) => v !== light[i]), '嵌套的浅色主题未覆盖深色');
+    assert(same(automatic, matchMedia('(prefers-color-scheme: dark)').matches ? dark : light), '系统回退不一致');
+    fixture.className = 'light'; host.className = 'dark';
+    assert(same(read(), dark), '嵌套的深色主题未生效');
+    fixture.className = '';
+  });
+  await test('页面语言、默认替代文字和自定义阶段', (host, loader) => {
+    const a = loader(); const task = a.start();
+    assert(a.titleEl.textContent === '生成中' && a.canvas.getAttribute('aria-label') === '生成的图片', '中文页面收到英文默认值');
+    task.setStage('宿主阶段');
+    a.setLabels({ regenerate: '再试一次' }); a.setLocale('ja');
+    assert(a.titleEl.textContent === '宿主阶段' && a.root.lang === 'ja' && a.retryText.nodeValue === '再试一次', '切换覆盖了宿主文案');
+    task.setStage(''); a.setLocale('en-GB');
+    assert(a.titleEl.textContent === 'Generating' && a.canvas.getAttribute('aria-label') === 'Generated image', '英文默认文案不完整');
+    host.lang = 'zh-TW';
+    const b = loader({ alt: '用户说明' }); b.setLocale('ja');
+    assert(b.canvas.getAttribute('aria-label') === '用户说明', '自定义图片说明被覆盖');
+    b.setLocale(); b.start(); assert(b.titleEl.textContent === '產生中', '未恢复挂载点语言');
+  });
+  await test('隐藏计时保留标题与真实进度，自定义计时只在秒数变化时执行', (host, loader) => {
+    let calls = 0;
+    const hidden = loader({ showElapsed: false, formatElapsed() { calls++; } });
+    const t = hidden.start(); t.setProgress(.4); hidden._hud();
+    assert(!hidden.root.querySelector('.ail-time') && hidden.titleEl.textContent && hidden.percentEl.textContent === '40%' && !calls, '隐藏计时影响了其他信息');
+    const a = loader({ formatElapsed(s, locale) { calls++; return locale + '/' + s; } }); a.start();
+    a.startedAt = performance.now() - 65000; a._hud(); const before = calls; a._hud();
+    assert(a.timeEl.textContent === 'zh-CN/65' && calls === before, '格式化器的秒数、语言或执行频率错误');
+    a.setLocale('ja'); assert(a.timeEl.textContent === 'ja/65', '切换语言没有刷新计时');
+    const b = loader(); b.start(); b.startedAt = performance.now() - 65000; b._hud();
+    assert(b.timeEl.textContent === '1分05秒', '中文分钟格式错误');
+    b.setLocale('en'); assert(b.timeEl.textContent === '1m 05s', '英文分钟格式错误');
+  });
+  await test('两个组件可关闭播报并保留可读取的状态', async (host, loader, indicator) => {
+    const a = loader({ announce: false }), b = indicator({ announce: false });
+    a.start().fail('失败原因'); a.setLabels({ failed: '服务暂不可用' }); b.update({ label: '处理中' });
+    assert(!host.querySelector('[role="status"],[aria-live],.ati-status-text,.ail-status'), '仍挂载了播报区域');
+    assert(a.root.getAttribute('aria-label').includes('服务暂不可用') && b.el.getAttribute('aria-label') === '处理中', '状态名称不可读');
+    b.update({ announce: true }); assert(b.el.getAttribute('aria-live') === 'polite' && b.el.querySelector('.ati-status-text').textContent === '处理中', '恢复播报失败');
+    b.update({ announce: false }); b.destroy(); a.destroy();
+    assert(!host.firstChild, '销毁留下了节点');
+    const c = loader(); c.start().fail('默认'); assert(c.statusEl.textContent === '生成失败', '默认播报被关闭');
+  });
+  await test('失败提示入场完成后通知一次，错误先于展示通知', async (host, loader) => {
+    const events = [], reason = new Error('host');
+    const a = loader({ failStyle: 'classic', onError:r => events.push(['error',r]), onFailureShown(r) {
+      events.push(['shown',r,a.state,Number(getComputedStyle(a.failEl).opacity)]);
+    } });
+    const t = a.start(); await nextFrame(); await nextFrame();
+    if (!reduce) a.failEl.style.transitionDuration = '0.43s';
+    t.fail(reason); t.fail('重复'); await until(() => events.length >= 2);
+    assert(events.length === 2 && events[0][0] === 'error' && events[0][1] === reason && events[1][1] === reason && events[1][2] === 'failed' && events[1][3] === 1, '通知次序、原因、次数或最终透明度错误');
+  });
+  await test('重试、换图和销毁都会取消旧的失败完成通知', async (host, loader) => {
+    const shown = [];
+    for (const action of ['retry','source','destroy']) {
+      const a = loader({ failStyle:'classic', onFailureShown:r => shown.push(r) });
+      const cancel = () => { if (action === 'retry') a.start(); else if (action === 'source') a.setSource(imageURL('blue')); else a.destroy(); };
+      if (reduce) a.opt.onError = cancel;
+      await nextFrame(); a.start().fail(action);
+      if (!reduce) { await until(() => a.state === 'failed'); cancel(); }
+    }
+    await sleep(350); assert(!shown.length, '旧任务仍发出展示完成通知');
+  });
+  await test('离屏失败也会通知，宿主可在通知内直接销毁', async (host, loader) => {
+    const events = [];
+    const a = loader({ onError() { events.push('error'); }, onFailureShown() { events.push('shown'); a.destroy(); } });
+    host.style.transform = 'translateX(-200vw)';
+    await until(() => !a.visible);
+    a.start().fail('离屏'); await until(() => events.length === 2);
+    assert(events.join(',') === 'error,shown' && !a.root.isConnected, '离屏退场未完成');
+  });
+  await test('2D 上下文返回空或抛错时，演示与真实图片均能静态显示', async (host, loader) => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    try {
+      for (const mode of ['null','throw']) {
+        HTMLCanvasElement.prototype.getContext = function () { if (mode === 'throw') throw Error('不可用'); return null; };
+        const red = imageURL('red'), blue = imageURL('blue'), delivered = await picture(red), events = [];
+        const a = loader({ src: blue, onResult(img) { events.push(img); img.src = blue; } });
+        await until(() => a.state === 'holding');
+        assert(a.fallbackImage.naturalWidth === 16 && a.fallbackImage.currentSrc === blue, '演示缺少静态图片');
+        a.opt.onComplete = () => events.push('done');
+        a.start().resolve(delivered, '静态结果');
+        await until(() => events.length === 2);
+        assert(events[0] === delivered && events[1] === 'done' && a.fallbackImage.currentSrc === red && a.fallbackImage.alt === '静态结果' && getComputedStyle(a.fallbackImage).visibility === 'visible', '静态交付回调、像素来源或呈现错误');
+        await nextFrame(); await nextFrame();
+        assert(a.raf === 0 && a.timer === 0, '静态结果仍在调度动画');
+        a.destroy();
+      }
+    } finally { HTMLCanvasElement.prototype.getContext = original; }
+  });
+  await test('图案创建失败也能回退，旧交付不会覆盖新结果', async (host, loader) => {
+    const a = loader(), reds = await picture(imageURL('red')), blue = imageURL('blue'), completed = [];
+    a.ctx.createPattern = () => null; a.opt.onComplete = () => completed.push(a.fallbackImage.currentSrc);
+    const first = a.start(); first.resolve(reds);
+    a.start().resolve(blue); first.fail('旧任务'); await until(() => completed.length > 0);
+    assert(completed.length === 1 && completed[0] === blue && a.state === 'holding', '错误的静态交付完成');
+  });
+  await test('无法导出静态位图时报告失败，随后可重试 URL', async (host, loader) => {
+    const original = HTMLCanvasElement.prototype.getContext, events = [];
+    try {
+      HTMLCanvasElement.prototype.getContext = () => null;
+      const a = loader({ onError:error => events.push(error), onResult:() => events.push('result'), onComplete:() => events.push('complete') });
+      const denied = document.createElement('canvas');
+      denied.toDataURL = () => { throw new DOMException('像素不可导出', 'SecurityError'); };
+      a.start().resolve(denied);
+      assert(events.length === 1 && events[0] instanceof Error && a.state === 'failed', '不可显示的结果被当作成功');
+      a.start().resolve(imageURL('green')); await until(() => a.state === 'holding');
+      assert(events.slice(1).join(',') === 'result,complete' && a.fallbackImage.naturalWidth === 16, '重试交付没有恢复');
+    } finally { HTMLCanvasElement.prototype.getContext = original; }
+  });
+  document.documentElement.dataset.result = failed ? 'failed' : 'passed';
+})().catch(error => { document.querySelector('#results').textContent += '失败　' + error; document.documentElement.dataset.result = 'failed'; });
+</script></body></html>

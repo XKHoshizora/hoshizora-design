@@ -16,6 +16,7 @@
  *     icon: undefined,          // phrases 为空时指定图标；不给就按文案关键词自动匹配
  *     interval: 2400,           // 每条文案停留多久（ms），最小 600
  *     showElapsed: false,       // 本次任务累计时间（shimmer / wave），如 9s、3:01、1:00:00
+ *     announce: true,           // 由宿主统一播报时传 false，也可通过 update() 切换
  *     bubble: true,             // dots 是否带气泡
  *     size: 'md',               // 'sm' 13px | 'md' 14px | 'lg' 16px
  *     className: '',            // 追加到根节点上的类名（写颜色等覆盖用）
@@ -23,7 +24,8 @@
  *   ati.update({ phrases: [], label: 'Reading the document', icon: 'read' }); // 接收真实阶段事件
  *   ati.destroy();              // 任务完成或取消。新任务创建新实例，计时从头开始
  *
- * 深色模式：给 <html> 加 class="dark"（与 Tailwind 的 class 暗色模式一致）。
+ * 主题跟随最近的 .dark / .light，未指定时使用系统偏好。
+ * 原生 ES 模块入口为 ai-typing-indicator.mjs，支持默认导出与具名导出 AiTypingIndicator。
  * 减弱动态效果：自动遵循系统的 prefers-reduced-motion。
  */
 (function (root, factory) {
@@ -105,20 +107,18 @@
 
   /* ───────── 样式（只注入一次） ───────── */
   var STYLE_ID = 'ati-style';
+  var lightTheme = '--ati-ink:#71717a;--ati-ink-wide:oklch(55.2% 0.016 285.938);--ati-theme-dim:#62626c;--ati-theme-bright:#18181b;--ati-bubble:#fff;--ati-bubble-wide:#fff;--ati-shadow:0 0 0 1px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.05)';
+  var darkTheme = '--ati-ink:#a1a1aa;--ati-ink-wide:oklch(70.5% 0.015 286.067);--ati-theme-dim:#a1a1aa;--ati-theme-bright:#fafafa;--ati-bubble:#18181b;--ati-bubble-wide:oklch(21% 0.006 285.885);--ati-shadow:0 0 0 1px rgba(255,255,255,.06)';
   var CSS = [
+    ':root{' + lightTheme + '}',
+    '@media (prefers-color-scheme:dark){:root{' + darkTheme + '}}',
+    '.light{' + lightTheme + '}.dark{' + darkTheme + '}',
     '.ati-root {',
     '  display: inline-flex;',
     '  align-items: center;',
-    '  color: #71717a;',
-    '  color: oklch(55.2% 0.016 285.938);',          // zinc-500
-    '  --ati-dim: #62626c;',
-    '  --ati-bright: #18181b;',
-    '}',
-    '.dark .ati-root {',
-    '  color: #a1a1aa;',
-    '  color: oklch(70.5% 0.015 286.067);',          // zinc-400
-    '  --ati-dim: #a1a1aa;',
-    '  --ati-bright: #fafafa;',
+    '  color: var(--ati-ink);',
+    '  --ati-dim: var(--ati-theme-dim);',
+    '  --ati-bright: var(--ati-theme-bright);',
     '}',
     '.ati-row { display: inline-flex; align-items: center; }',
     '.ati-root, .ati-row, .ati-main { min-inline-size: 0; max-inline-size: 100%; }',
@@ -131,14 +131,10 @@
     '  align-items: center;',
     '  padding: 0.9em 1.05em;',
     '  border-radius: 1.4em 1.4em 1.4em 0.45em;',
-    '  background: #fff;',
-    '  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);',
+    '  background: var(--ati-bubble);',
+    '  box-shadow: var(--ati-shadow);',
     '}',
-    '.dark .ati-bubble {',
-    '  background: #18181b;',
-    '  background: oklch(21% 0.006 285.885);',       // zinc-900
-    '  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);',
-    '}',
+    '@supports (color:oklch(50% 0 0)){.ati-root{color:var(--ati-ink-wide)}.ati-bubble{background:var(--ati-bubble-wide)}}',
     '.ati-dots { display: inline-flex; height: 1em; align-items: center; gap: 0.32em; }',
     '.ati-dot {',
     '  width: 0.5em;',
@@ -414,6 +410,7 @@
       icon: o.icon,
       interval: o.interval == null ? 2400 : o.interval,
       showElapsed: !!o.showElapsed,
+      announce: o.announce !== false,
       bubble: o.bubble !== false,
       size: o.size || 'md',
       className: o.className || ''
@@ -452,11 +449,7 @@
     var doc = this._doc;
     injectStyle(doc);
     var root = (this.el = doc.createElement('div'));
-    root.setAttribute('role', 'status');
-    root.setAttribute('aria-atomic', 'true');
-    this._statusText = doc.createElement('span');
-    this._statusText.className = 'ati-status-text';
-    root.appendChild(this._statusText);
+    this._statusText = null;
     this._row = doc.createElement('span');
     this._row.className = 'ati-row';
     this._row.setAttribute('aria-hidden', 'true');
@@ -468,7 +461,21 @@
   AiTypingIndicator.prototype._syncRoot = function () {
     var p = this.props;
     // 轮播文案可主动读取。由调用方更新的真实阶段使用礼貌播报。
-    this.el.setAttribute('aria-live', this._labelInner && this._list.length > 1 ? 'off' : 'polite');
+    if (p.announce !== false) {
+      this.el.setAttribute('role', 'status');
+      this.el.setAttribute('aria-atomic', 'true');
+      this.el.setAttribute('aria-live', this._labelInner && this._list.length > 1 ? 'off' : 'polite');
+      if (!this._statusText) {
+        this._statusText = this._doc.createElement('span');
+        this._statusText.className = 'ati-status-text';
+        this.el.insertBefore(this._statusText, this._row);
+      }
+    } else {
+      this.el.setAttribute('role', 'img');
+      this.el.removeAttribute('aria-live');
+      this.el.removeAttribute('aria-atomic');
+      if (this._statusText) { this._statusText.remove(); this._statusText = null; }
+    }
     this.el.className = 'ati-root' + (p.className ? ' ' + p.className : '');
     this.el.style.fontSize = (SIZES[p.size] || SIZES.md) + 'px';
   };
@@ -542,7 +549,7 @@
     var label = this._labelInner ? phrase.label : this.props.label;
     var name = this._named ? this.props.label : label;
     if (this.el.getAttribute('aria-label') !== name) this.el.setAttribute('aria-label', name);
-    if (this._statusText.textContent !== label) this._statusText.textContent = label;
+    if (this._statusText && this._statusText.textContent !== label) this._statusText.textContent = label;
     if (!this._labelInner) return;
     var textChanged = label !== this._label;
     var iconChanged = this._iconBox && this._icon !== phrase.icon;

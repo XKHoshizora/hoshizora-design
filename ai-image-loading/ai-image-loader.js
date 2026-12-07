@@ -17,6 +17,7 @@
  *      onResult(img) {},        // 结果图片可绘制
  *      onComplete() {},         // 结果已展示
  *      onError(reason) {},      // 失败
+ *      onFailureShown(reason) {}, // 失败提示入场完成，可安排宿主退场
  *      onRetry() {},            // 失败后重试，由宿主重新提交
  *      onRegenerate() {},       // 成功后再次生成，也可以与 onRetry 共用提交函数
  *    });
@@ -28,11 +29,12 @@
  *    // 旧任务晚到的 resolve / fail 会被忽略
  *
  * 真实任务卡片在宿主提供对应回调时显示重新生成操作。
+ * 原生 ES 模块入口为 ai-image-loader.mjs，支持默认导出与具名导出 AiImageLoader。
  */
 (function (root, factory) {
-  var api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api.AiImageLoader;
-  else root.AiImageLoader = api.AiImageLoader;
+  var Loader = factory();
+  if (typeof module === 'object' && module.exports) module.exports = Loader;
+  else root.AiImageLoader = Loader;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
@@ -66,14 +68,47 @@
     return Math.min(99, Math.floor((0.55 * p + 0.45 * (1 - (1 - p) * (1 - p))) * 100));
   }
 
-  /** 真实任务的已等待时间：9s、1m 02s、1h 02m */
-  function formatElapsed(ms) {
-    var s = Math.max(0, Math.floor(ms / 1000));
-    if (s < 60) return s + 's';
+  var COPY = {
+    en: { alt: 'Generated image', creating: 'Creating image', waiting: 'Generating', ready: 'Image ready', failed: 'Generation failed', regenerate: 'Regenerate', again: 'Activate to generate again.', units: ['h', 'm', 's'], space: ' ' },
+    zh: { alt: '生成的图片', creating: '正在生成图片', waiting: '生成中', ready: '图片已生成', failed: '生成失败', regenerate: '重新生成', again: '按下可重新生成', units: ['小时', '分', '秒'], space: '' },
+    'zh-Hant': { alt: '產生的圖片', creating: '正在產生圖片', waiting: '產生中', ready: '圖片已產生', failed: '產生失敗', regenerate: '重新產生', again: '按下即可重新產生', units: ['小時', '分', '秒'], space: '' },
+    ja: { alt: '生成された画像', creating: '画像を作成中', waiting: '生成中', ready: '画像が完成しました', failed: '生成に失敗しました', regenerate: '再生成', again: '押すと再生成します', units: ['時間', '分', '秒'], space: '' }
+  };
+  function hostLocale(host, locale) {
+    var ancestor = host.closest('[lang]');
+    return String(locale || (ancestor && ancestor.lang) || navigator.language || 'en');
+  }
+  function copyFor(locale) {
+    if (/^zh(?:-|$)/i.test(locale)) {
+      var traditional = !/-Hans(?:-|$)/i.test(locale) && /-(?:Hant|TW|HK|MO)(?:-|$)/i.test(locale);
+      return traditional ? COPY['zh-Hant'] : COPY.zh;
+    }
+    return /^ja(?:-|$)/i.test(locale) ? COPY.ja : COPY.en;
+  }
+  function formatElapsed(s, copy, demo) {
+    var units = copy.units;
+    if (s < 60 || demo) return s + units[2];
     var m = Math.floor(s / 60);
-    if (m < 60) return m + 'm ' + (s % 60 < 10 ? '0' : '') + (s % 60) + 's';
-    var h = Math.floor(m / 60);
-    return h + 'h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + 'm';
+    if (m < 60) return m + units[1] + copy.space + String(s % 60).padStart(2, '0') + units[2];
+    return Math.floor(m / 60) + units[0] + copy.space + String(m % 60).padStart(2, '0') + units[1];
+  }
+
+  function context2D(canvas, options) {
+    try { return canvas.getContext('2d', options); } catch (err) { return null; }
+  }
+
+  function transitionsFinished(node) {
+    if (node.getAnimations) {
+      return Promise.all(node.getAnimations().filter(function (a) { return 'transitionProperty' in a; })
+        .map(function (a) { return a.finished.catch(function () { /* 宿主可取消入场过渡 */ }); }));
+    }
+    var css = getComputedStyle(node);
+    var durations = css.transitionDuration.split(',').map(parseFloat);
+    var delays = css.transitionDelay.split(',').map(parseFloat);
+    var end = Math.max.apply(null, css.transitionProperty.split(',').map(function (property, i) {
+      return property.trim() === 'none' ? 0 : durations[i % durations.length] + delays[i % delays.length];
+    }));
+    return end > 0 ? new Promise(function (resolve) { setTimeout(resolve, end * 1000); }) : Promise.resolve();
   }
 
   /** 点的初始颜色：太暗的颜色会提亮到能在黑底上看见 */
@@ -100,7 +135,7 @@
     var w = Math.max(1, Math.round(size.width * scale)), h = Math.max(1, Math.round(size.height * scale));
     var c = document.createElement('canvas');
     c.width = w; c.height = h;
-    var ctx = c.getContext('2d', { willReadFrequently: true });
+    var ctx = context2D(c, { willReadFrequently: true });
     if (!ctx) return null;
     try {
       ctx.drawImage(img, 0, 0, w, h);
@@ -239,9 +274,14 @@
 
   /* ───────── 样式（只注入一次） ───────── */
   var STYLE_ID = 'ail-styles';
+  var lightTheme = '--ail-ink:#0a0a0b;--ail-focus:rgba(10,10,11,.25);--ail-time:#737373;--ail-ok:#059669;--ail-alert:#e11d48;--ail-shadow:0 0 0 1px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.18),0 12px 32px -14px rgba(0,0,0,.45)';
+  var darkTheme = '--ail-ink:#fff;--ail-focus:rgba(255,255,255,.3);--ail-time:rgba(255,255,255,.45);--ail-ok:#34d399;--ail-alert:#fb7185;--ail-shadow:0 0 0 1px rgba(255,255,255,.07),0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)';
   var CSS = [
-    '.ail{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--ail-max-width,400px);cursor:pointer;user-select:none;-webkit-user-select:none;text-align:left;outline:none;border-radius:24px;color:#0a0a0b;font:500 14px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}',
-    '.ail:focus-visible{box-shadow:0 0 0 2px rgba(10,10,11,.25),0 0 0 6px transparent}',
+    ':root{' + lightTheme + '}',
+    '@media (prefers-color-scheme:dark){:root{' + darkTheme + '}}',
+    '.light{' + lightTheme + '}.dark{' + darkTheme + '}',
+    '.ail{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--ail-max-width,400px);cursor:pointer;user-select:none;-webkit-user-select:none;text-align:left;outline:none;border-radius:24px;color:var(--ail-ink);font:500 14px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}',
+    '.ail:focus-visible{box-shadow:0 0 0 2px var(--ail-focus),0 0 0 6px transparent}',
     '.ail[role="group"]{cursor:default}',
     '.ail[role="group"] .ail-retry,.ail[role="group"] .ail-pill-regen{display:none}',
     '.ail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;height:24px;padding:0 4px}',
@@ -259,12 +299,13 @@
     '.ail[data-state="ready"] .ail-title-off{opacity:1;transform:none;filter:none}',
     '.ail[data-state="failing"] .ail-title-on,.ail[data-state="failed"] .ail-title-on{opacity:0;transform:translateY(-4px);filter:blur(2px)}',
     '.ail[data-state="failing"] .ail-title-fail,.ail[data-state="failed"] .ail-title-fail{opacity:1;transform:none;filter:none}',
-    '.ail-check{width:16px;height:16px;color:#059669}',
-    '.ail-alert{width:16px;height:16px;color:#e11d48}',
-    '.ail-time{flex:none;font-size:13px;font-variant-numeric:tabular-nums;color:#737373;transition:opacity .3s ease-out}',
+    '.ail-check{width:16px;height:16px;color:var(--ail-ok)}',
+    '.ail-alert{width:16px;height:16px;color:var(--ail-alert)}',
+    '.ail-time{flex:none;font-size:13px;font-variant-numeric:tabular-nums;color:var(--ail-time);transition:opacity .3s ease-out}',
     '.ail[data-state="failing"] .ail-time,.ail[data-state="failed"] .ail-time{opacity:0}',
-    '.ail-frame{position:relative;width:100%;aspect-ratio:var(--ail-aspect,3 / 2);overflow:hidden;border-radius:20px;background:#000;box-shadow:0 0 0 1px rgba(0,0,0,.06),0 1px 2px rgba(0,0,0,.18),0 12px 32px -14px rgba(0,0,0,.45)}',
+    '.ail-frame{position:relative;width:100%;aspect-ratio:var(--ail-aspect,3 / 2);overflow:hidden;border-radius:20px;background:#000;box-shadow:var(--ail-shadow)}',
     '.ail-canvas{position:absolute;inset:0;display:block;width:100%;height:100%}',
+    '.ail-static{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;visibility:hidden}.ail[data-state="ready"] .ail-static{visibility:visible}',
     '.ail-sheen{position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.07),inset 0 0 0 1px rgba(255,255,255,.03)}',
     '.ail-pills{position:absolute;right:12px;bottom:12px;z-index:1;display:grid;pointer-events:none}',
     '.ail-pill{grid-area:1/1;justify-self:end;display:flex;align-items:center;gap:6px;height:28px;padding:0 10px 0 8px;border-radius:999px;background:rgba(0,0,0,.55);color:rgba(255,255,255,.9);font-size:12px;font-variant-numeric:tabular-nums;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);transition:opacity .3s ease-out,transform .3s ease-out,filter .3s ease-out}',
@@ -295,14 +336,6 @@
     '.ail[data-fail="glyph"] .ail-head + .ail-frame .ail-fail{justify-content:flex-end;bottom:clamp(0px,13.5%,calc(100% - 34px))}',
     '.ail[data-fail="horizon"] .ail-head + .ail-frame .ail-fail{justify-content:flex-end;bottom:clamp(0px,28.5%,calc(100% - 34px))}',
     '.ail-status{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
-    '@media (prefers-color-scheme:dark){',
-    '.ail{color:#fff}',
-    '.ail:focus-visible{box-shadow:0 0 0 2px rgba(255,255,255,.3),0 0 0 6px transparent}',
-    '.ail-time{color:rgba(255,255,255,.45)}',
-    '.ail-check{color:#34d399}',
-    '.ail-alert{color:#fb7185}',
-    '.ail-frame{box-shadow:0 0 0 1px rgba(255,255,255,.07),0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6)}',
-    '}',
     // 触屏 WebKit 上，随画布刷新的模糊阴影会带来长帧。描边保留暗色画框的轮廓。
     '@media (pointer:coarse){.ail-frame,.ail-sheen{box-shadow:none}.ail-sheen{box-sizing:border-box;border:1px solid rgba(255,255,255,.08);border-top-color:rgba(255,255,255,.14)}}',
     '@media (hover:none){.ail[role="button"][data-state="ready"] .ail-pill-regen{opacity:1;transform:none;filter:none}}',
@@ -359,6 +392,10 @@
      *        horizon 点阵压成一条水平线；grid 点阵排回整齐的网格；frame 点阵聚成空的取景框；
      *        classic 点阵落出画面，黑底上显示图标和文字。可用 setFailStyle() 随时更换
      * @param {boolean} [options.showHeader=true] 是否显示标题行
+     * @param {boolean} [options.showElapsed=true] 在标题行中显示计时
+     * @param {(seconds:number, locale:string) => string} [options.formatElapsed] 自定义整数秒的显示格式
+     * @param {string} [options.locale] 默认取挂载点的语言，然后取浏览器语言；内置中、英、日文
+     * @param {boolean} [options.announce=true] 创建独立的读屏状态播报区域
      * @param {boolean} [options.showPill=true]   是否显示进度胶囊
      * @param {string} [options.className]      追加到卡片根元素上的类名
      * @param {object} [options.style]          追加到卡片根元素上的样式；可用 --ail-max-width、--ail-aspect 改卡片宽度和比例
@@ -366,6 +403,7 @@
      * @param {() => void} [options.onComplete]  显影结束。可见画布已绘出最终帧，离屏画布下次可见时补画。
      * @param {(img: any) => void} [options.onResult]  真实任务的结果图片可绘制
      * @param {(reason: any) => void} [options.onError]  进入失败态时触发；reason 来自 fail()，图片加载失败时是 Error
+     * @param {(reason: any) => void} [options.onFailureShown] 失败界面入场完成后触发一次；重试、换图或销毁会取消旧通知
      * @param {() => void} [options.onRetry]   真实任务失败后用户点了"重新生成"
      * @param {() => void} [options.onRegenerate] 真实任务成功后用户点了"重新生成"
      */
@@ -374,24 +412,20 @@
       injectStyles();
       this.host = container;
       var defaults = {
-        src: '', alt: 'Generated image', duration: 10, loop: true, color: '#ffffff',
+        src: '', alt: null, duration: 10, loop: true, color: '#ffffff',
         hold: 3.2, reset: 0.9, reveal: 0.8, density: 'auto', failStyle: 'floor',
-        showHeader: true, showPill: true, className: '', style: null,
-        labels: {}, onComplete: null, onError: null, onResult: null, onRetry: null, onRegenerate: null
-      };
-      var labelDefaults = {
-        creating: 'Creating image', waiting: 'Generating', ready: 'Image ready',
-        failed: 'Generation failed', regenerate: 'Regenerate', again: 'Activate to generate again.'
+        showHeader: true, showPill: true, showElapsed: true, announce: true, locale: null, formatElapsed: null, className: '', style: null,
+        labels: {}, onComplete: null, onError: null, onFailureShown: null, onResult: null, onRetry: null, onRegenerate: null
       };
       this.opt = Object.assign({}, defaults, options);
-      this.opt.labels = Object.assign({}, labelDefaults, this.opt.labels);
       // 透传进来的 undefined / null 不覆盖默认值；时长类选项必须是有限数字
       Object.keys(defaults).forEach(function (key) {
         if (this.opt[key] == null) this.opt[key] = defaults[key];
       }, this);
-      Object.keys(labelDefaults).forEach(function (key) {
-        if (this.opt.labels[key] == null) this.opt.labels[key] = labelDefaults[key];
-      }, this);
+      this.locale = hostLocale(container, this.opt.locale);
+      this._customLabels = Object.assign({}, this.opt.labels);
+      this._defaultAlt = this.opt.alt == null;
+      this._localize();
       ['hold', 'reset', 'reveal'].forEach(function (key) {
         var value = Number(this.opt[key]);
         this.opt[key] = Number.isFinite(value) ? value : defaults[key];
@@ -442,13 +476,13 @@
       this._pending = [];         // 还没完成的图片加载的清理函数
       this._deferred = null;      // 旧图淡出期间就交付了的结果
       this._taskId = 0;
-      this._shownPercent = -1; this._shownSeconds = ''; this._shownTitle = '';
+      this._shownPercent = -1; this._shownSeconds = -1; this._shownTitle = '';
       this._tick = this._tick.bind(this);
       this._onTimer = this._onTimer.bind(this);
 
       this._build();
       this._bind();
-      this.setSource(this.opt.src, this.opt.alt);
+      this.setSource(this.opt.src);
     }
 
     get duration() { return Math.max(MIN_DURATION, Number(this.opt.duration) || 10); }
@@ -498,7 +532,7 @@
       this._setPct(false);
       this._invalidateLoads();
       this.startedAt = now();
-      if (this.reduced) this._enterWaiting();
+      if (this.reduced || this.fallbackImage) this._enterWaiting();
       else if (this.state === 'resetting') {
         this.resetNext = 'waiting';
         this._setPhase('generating');
@@ -524,14 +558,14 @@
         return;
       }
       if (this.state !== 'waiting' && this.state !== 'receiving') return;
-      if (alt != null) this.opt.alt = alt;
+      if (alt != null) { this._defaultAlt = false; this.opt.alt = alt; }
       this.canvas.setAttribute('aria-label', this.opt.alt);
       this._updateAria();
       if (!src) { this._fail(new Error('AiImageLoader: 没有提供结果图片')); return; }
       this.state = 'receiving';
       this._invalidateLoads();                              // 重复交付时，只认最后一次
       var self = this;
-      this._await(src, function (img) { self._onResult(img, typeof src !== 'string'); }, function (msg) { self._fail(new Error(msg)); });
+      this._loadImage(src, typeof src !== 'string', function (img) { self._onResult(img); });
     }
 
     /**
@@ -570,7 +604,7 @@
         this.stage = null; this.hostProgress = null;
         this._setPct(true);
       }
-      if (alt != null) this.opt.alt = alt;
+      if (alt != null) { this._defaultAlt = false; this.opt.alt = alt; }
       this.canvas.setAttribute('aria-label', this.opt.alt);
       this._updateAria();
       this.frozen = false;
@@ -597,8 +631,37 @@
      */
     setLabels(labels) {
       if (this.dead || !labels) return;
+      Object.keys(labels).forEach(function (key) {
+        if (labels[key] != null) this._customLabels[key] = String(labels[key]);
+      }, this);
+      this._localize();
+      this._refreshLabels();
+    }
+
+    /** 切换内置文案、默认图片说明及计时语言，保留宿主提供的文字和当前任务。 */
+    setLocale(locale) {
+      if (this.dead) return;
+      this.locale = hostLocale(this.host, locale);
+      this.root.lang = this.locale;
+      this._localize();
+      this._shownSeconds = -1;
+      this.canvas.setAttribute('aria-label', this.opt.alt);
+      if (this.fallbackImage) this.fallbackImage.alt = this.opt.alt;
+      this._refreshLabels();
+      this._hud();
+    }
+
+    _localize() {
+      var copy = this._copy = copyFor(this.locale);
+      if (this._defaultAlt) this.opt.alt = copy.alt;
+      var labels = this.opt.labels = Object.assign({}, this._customLabels);
+      ['creating', 'waiting', 'ready', 'failed', 'regenerate', 'again'].forEach(function (key) {
+        if (labels[key] == null) labels[key] = copy[key];
+      });
+    }
+
+    _refreshLabels() {
       var L = this.opt.labels;
-      Object.keys(labels).forEach(function (key) { if (labels[key] != null) L[key] = String(labels[key]); });
       if (this.readyEl) this.readyEl.textContent = L.ready;
       if (this.failTitleEl) this.failTitleEl.textContent = L.failed;
       this.failTextEl.textContent = L.failed;
@@ -653,7 +716,7 @@
       this.root.removeEventListener('click', this._onClick);
       this.root.removeEventListener('keydown', this._onKey);
       this.root.remove();
-      this.statusEl.remove();
+      if (this.statusEl) this.statusEl.remove();
       this._deferred = this._resultFrame = this.image = this.pixels = this.layout = this.waitLayout = null;
     }
 
@@ -662,6 +725,7 @@
     _build() {
       var labels = this.opt.labels;
       var root = this.root = el('div', 'ail');
+      if (this.opt.locale || !this.host.closest('[lang]')) root.lang = this.locale;
       root.setAttribute('role', 'button');
       root.tabIndex = 0;
       root.dataset.state = 'generating';
@@ -691,21 +755,20 @@
         title.appendChild(on);
         title.appendChild(off);
         title.appendChild(bad);
-        this.timeEl = el('span', 'ail-time', '0s');
         head.appendChild(title);
-        head.appendChild(this.timeEl);
+        if (this.opt.showElapsed) head.appendChild(this.timeEl = el('span', 'ail-time'));
         root.appendChild(head);
       }
 
       var frame = el('div', 'ail-frame');
       this.canvas = el('canvas', 'ail-canvas');
       this.canvas.setAttribute('role', 'img');
-      this.ctx = this.canvas.getContext('2d', { alpha: false });
+      this.ctx = context2D(this.canvas, { alpha: false });
       frame.appendChild(this.canvas);
       frame.appendChild(el('div', 'ail-sheen'));
 
       // 失败提示：图标 + 文案 + 重新生成。整张卡片本身就能点，所以这里不需要真的按钮
-      var fail = el('div', 'ail-fail');
+      var fail = this.failEl = el('div', 'ail-fail');
       fail.setAttribute('aria-hidden', 'true');
       fail.appendChild(svg(ICON_ALERT, 'ail-fail-icon'));
       fail.appendChild(this.failTextEl = el('span', 'ail-fail-text', labels.failed));
@@ -735,17 +798,20 @@
 
       // 图片层：先画到离屏画布（做模糊和中心遮罩），再贴到主画布
       this.layer = document.createElement('canvas');
-      this.layerCtx = this.layer.getContext('2d');
+      this.layerCtx = context2D(this.layer);
       this.scratch = document.createElement('canvas');
-      this.scratchCtx = this.scratch.getContext('2d');
+      this.scratchCtx = context2D(this.scratch);
+      if (!this.ctx || !this.layerCtx) this._enableStaticImage();
       this._hasFilter = typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype;
 
       this.host.appendChild(root);
 
       // 完成 / 失败的播报。按钮的子节点不进无障碍树，所以放在卡片外面，紧跟其后
-      this.statusEl = el('span', 'ail-status');
-      this.statusEl.setAttribute('role', 'status');
-      this.host.appendChild(this.statusEl);
+      if (this.opt.announce) {
+        this.statusEl = el('span', 'ail-status');
+        this.statusEl.setAttribute('role', 'status');
+        this.host.appendChild(this.statusEl);
+      }
     }
 
     _bind() {
@@ -772,8 +838,7 @@
         } else if (self.reduced && (self.state === 'generating' || self.state === 'resetting' || self.state === 'revealing')) {
           self._finish();                                   // 减少动效：直接给出结果
         } else if (self.reduced && self.state === 'failing') {
-          self.failT = 1;
-          self._setState('failed'); self._setPhase('failed');
+          self._finishFailure();
         } else if (self.reduced && (self.state === 'waiting' || self.state === 'receiving')) {
           self.progress = WAIT_PROGRESS;
         }
@@ -782,7 +847,7 @@
       };
       this.mq.addEventListener('change', this._onMotionChange);
       this._onVisibilityChange = function () {
-        if (document.hidden) self._stop(); else self._wake();
+        if (document.hidden) self._leaveView(); else self._wake();
       };
       document.addEventListener('visibilitychange', this._onVisibilityChange);
 
@@ -791,7 +856,7 @@
         var visible = entries[entries.length - 1].isIntersecting;
         if (visible === self.visible) return;
         self.visible = visible;
-        if (visible) self._wake(); else self._stop();
+        if (visible) self._wake(); else self._leaveView();
       });
       this.io.observe(this.root);
 
@@ -799,7 +864,7 @@
         self.dirty = true;
         self._wake();
       });
-      this.ro.observe(this.canvas);
+      if (!this.fallbackImage) this.ro.observe(this.canvas);
     }
 
     /* ── 图片加载 ── */
@@ -807,6 +872,8 @@
     /** 作废还没完成的加载，并摘掉它们的监听 */
     _invalidateLoads() {
       this._loadToken++;
+      this._failureNotice = null;
+      this._failureReason = null;
       this._clearLoadListeners();
     }
 
@@ -867,6 +934,64 @@
       }
     }
 
+    _enableStaticImage() {
+      if (this.fallbackImage) return;
+      if (this.ro) this.ro.unobserve(this.canvas);
+      this.fallbackImage = el('img', 'ail-static');
+      this.fallbackImage.alt = this.opt.alt;
+      this.canvas.replaceWith(this.fallbackImage);
+      this.ghostFrame = null;
+    }
+
+    /** 静态结果也由组件持有，宿主可以在 onResult 中立刻复用它交付的元素。 */
+    _loadImage(src, snapshot, ready) {
+      var self = this;
+      function reject(message) { self._fail(new Error(message)); }
+      function accept(img) {
+        self.image = img;
+        self.pixels = self.fallbackImage ? null : samplePixels(img);
+        self.layout = null;
+        if (!self.fallbackImage && !self.pixels) console.warn('AiImageLoader: 读不到图片像素（通常是跨域或 file:// 下的本地图片），点阵将保持纯色。');
+        ready(img);
+      }
+      this._await(src, function (img) {
+        var size = imageSize(img);
+        if (!size.width || !size.height) { reject('AiImageLoader: 图片没有可显示的尺寸'); return; }
+        self._resultFrame = null;
+        if (snapshot && !self.fallbackImage) {
+          var pattern;
+          try { pattern = self.ctx.createPattern(img, 'no-repeat'); } catch (err) { /* 改用静态图片 */ }
+          if (pattern) self._resultFrame = { width: size.width, height: size.height, pattern: pattern };
+          else self._enableStaticImage();
+        }
+        if (!self.fallbackImage) { accept(img); return; }
+        var picture = el('img', 'ail-static');
+        var url = img.currentSrc || img.src;
+        if (!url) {
+          try {
+            var bitmap = img;
+            if (typeof bitmap.toDataURL !== 'function') {
+              bitmap = document.createElement('canvas');
+              bitmap.width = size.width; bitmap.height = size.height;
+              var ctx = context2D(bitmap);
+              if (!ctx) throw new Error('没有可用的 2D 画布来转换位图');
+              ctx.drawImage(img, 0, 0);
+            }
+            url = bitmap.toDataURL();
+          } catch (err) { reject('AiImageLoader: 无法显示静态位图。' + err.message); return; }
+        }
+        if (img.crossOrigin != null) picture.crossOrigin = img.crossOrigin;
+        if (img.referrerPolicy) picture.referrerPolicy = img.referrerPolicy;
+        self._await(picture, function () {
+          picture.alt = self.opt.alt;
+          self.fallbackImage.replaceWith(picture);
+          self.fallbackImage = picture;
+          accept(img);
+        }, reject);
+        picture.src = url;
+      }, reject);
+    }
+
     /** 演示：加载 src，图片可绘制后从头播放 */
     _load(src) {
       this._invalidateLoads();
@@ -880,37 +1005,18 @@
       this.dirty = true;
       this._render();
       if (!src) return;
-      this._await(src, function (img) { self._adopt(img); }, function (msg) { self._fail(new Error(msg)); });
+      this._loadImage(src, false, function () { self._adopt(); });
     }
 
-    _adopt(img) {
-      var size = imageSize(img);
-      if (size.width < 1 || size.height < 1) {
-        this._fail(new Error('AiImageLoader: 图片没有尺寸，无法生成动画'));
-        return;
-      }
-      this.image = img;
-      this.pixels = samplePixels(img);
-      if (!this.pixels) console.warn('AiImageLoader: 读不到图片像素（通常是跨域或 file:// 下的本地图片），点阵将保持纯色。');
-      this.layout = null;
+    _adopt() {
       if (this.frozen) { this.seek(this.progress); return; }
+      if (this.fallbackImage) { this._finish(); return; }
       this._beginGenerating();
       this._wake();
     }
 
     /** 真实任务：结果图片可绘制 */
-    _onResult(img, fromHost) {
-      var size = imageSize(img);
-      if (size.width < 1 || size.height < 1) {
-        this._fail(new Error('AiImageLoader: 结果图片没有尺寸，无法生成动画'));
-        return;
-      }
-      this.image = img;
-      // CanvasPattern 固定交付时的像素，宿主可在回调中复用 img、重画 canvas 或关闭 ImageBitmap。
-      this._resultFrame = fromHost ? { width: size.width, height: size.height, pattern: this.ctx.createPattern(img, 'no-repeat') } : null;
-      this.pixels = samplePixels(img);
-      if (!this.pixels) console.warn('AiImageLoader: 读不到图片像素（通常是跨域或 file:// 下的本地图片），点阵将保持纯色。');
-      this.layout = null;
+    _onResult(img) {
       this.dirty = true;
       var delivery = this._loadToken;
       try {
@@ -919,7 +1025,7 @@
         // 宿主抛错时继续完成已接收的结果；回调中已改交付或任务时，沿用新的状态。
         if (delivery === this._loadToken && this.state === 'receiving') {
           this.revealStart = this.progress;
-          if (this.reduced) this._finish();
+          if (this.reduced || this.fallbackImage) this._finish();
           else { this._setState('revealing'); this._wake(); }
         }
       }
@@ -939,6 +1045,11 @@
       this.ghostFrame = null;
     }
 
+    _leaveView() {
+      this._stop();
+      if (this._failureNotice) this._failureNotice();
+    }
+
     _clearTimer() {
       if (this.timer) { clearTimeout(this.timer); this.timer = 0; }
     }
@@ -951,8 +1062,8 @@
         case 'revealing': return t + Math.max(0, this.opt.reveal) * 1000;
         case 'resetting': return t + Math.max(0, this.opt.reset) * 1000;
         case 'failing': return t + FAIL_DURATION * 1000;
-        case 'holding': return this.mode === 'demo' && this.opt.loop && !this.reduced ? t + Math.max(0, this.opt.hold) * 1000 : Infinity;
-        case 'waiting': case 'receiving': return this.reduced ? now() + 1000 : Infinity;   // 减少动效时每秒刷新一次计时
+        case 'holding': return this.mode === 'demo' && this.opt.loop && !this.reduced && !this.fallbackImage ? t + Math.max(0, this.opt.hold) * 1000 : Infinity;
+        case 'waiting': case 'receiving': return this.timeEl && (this.reduced || this.fallbackImage) ? now() + 1000 : Infinity;
         default: return Infinity;
       }
     }
@@ -1002,6 +1113,7 @@
 
     /** 这个状态下画面是否在持续变化（需要逐帧绘制） */
     _animated() {
+      if (this.fallbackImage) return false;
       var st = this.state;
       if (st === 'waiting' || st === 'receiving') return !this.reduced;
       return st === 'revealing' || st === 'generating' || st === 'resetting' || st === 'failing';
@@ -1010,7 +1122,7 @@
     /** 按真实时间推进状态。返回画面是否发生了阶段性的变化。 */
     _update(ts) {
       var st = this.state, t = this.t0, changed = false;
-      if (this.reduced) {
+      if (this.reduced || this.fallbackImage) {
         if (st === 'resetting' && this.resetNext === 'waiting') {
           this._enterWaiting();                             // 减少动效：跳过旧图淡出，直接进入等待
           return true;
@@ -1034,7 +1146,7 @@
           if (this.progress >= 1) { this._finish(); changed = true; }
           break;
         case 'holding':
-          if (this.mode === 'demo' && this.opt.loop && !this.reduced && ts - t >= Math.max(0, this.opt.hold) * 1000) {
+          if (this.mode === 'demo' && this.opt.loop && !this.reduced && !this.fallbackImage && ts - t >= Math.max(0, this.opt.hold) * 1000) {
             this._beginReset('generating'); changed = true;
           }
           break;
@@ -1048,7 +1160,7 @@
           break;
         case 'failing':
           this.failT = clamp01((ts - t) / (FAIL_DURATION * 1000));
-          if (this.failT >= 1) { this._setState('failed'); this._setPhase('failed'); this.dirty = true; changed = true; }
+          if (this.failT >= 1) { this._finishFailure(); changed = true; }
           break;
       }
       return changed;
@@ -1116,14 +1228,13 @@
       this.failFloor = !resetting ? 0 : this.resetFrom === 0 && this.resetDots === 0 ? 1 : smoothstep(0.35, 1, this.resetT);
       this.failResetWait = resetting && this.resetNext === 'waiting';
       this.failClock = this.clock;
+      this._failureReason = reason;
       // 重置或重试的混合画面可能同时含有旧图、两组点阵。让失败过渡从实际可见的一帧接上。
       if (resetting || this.ghostFrame) this.ghostFrame = this._captureFrame();
       this._applyFailStyle();
-      this.failT = this.reduced ? 1 : 0;
-      if (this.reduced) {
-        this._setState('failed'); this._setPhase('failed');
-        this.dirty = true;
-        this._render();
+      this.failT = 0;
+      if (this.reduced || this.fallbackImage) {
+        this._finishFailure();
       } else {
         this._setState('failing');
         this._setPhase('failing');
@@ -1131,6 +1242,29 @@
       }
       if (reason instanceof Error) console.warn(reason.message);
       if (typeof this.opt.onError === 'function') this.opt.onError(reason);
+    }
+
+    _finishFailure() {
+      this.failT = 1;
+      this._setState('failed');
+      this._setPhase('failed');
+      this.dirty = true;
+      this._render();
+      var callback = this.opt.onFailureShown;
+      if (typeof callback !== 'function') return;
+      var self = this, token = this._loadToken, reason = this._failureReason;
+      var notify = this._failureNotice = function () {
+        if (self._failureNotice !== notify) return;
+        self._failureNotice = null;
+        if (!self.dead && self.state === 'failed' && self._loadToken === token) callback.call(self.opt, reason);
+      };
+      var pending = [];
+      if (!this.reduced && this.visible && !document.hidden) {
+        pending.push(transitionsFinished(this.failEl));
+        if (this.failTitleEl) pending.push(transitionsFinished(this.failTitleEl.parentNode));
+      }
+      // 即使入场时长为零，也先让 onError 返回；宿主可以在其中取消、重试或销毁。
+      Promise.all(pending).then(notify);
     }
 
     _failStyleName() {
@@ -1174,11 +1308,13 @@
 
     /** 只在过渡被打断时复制一次画布。截图后仍可释放原图、切换点阵布局或调整卡片尺寸。 */
     _captureFrame() {
-      if (this.reduced || !this.visible || document.hidden || !this.width || !this.height) return null;
+      if (this.reduced || this.fallbackImage || !this.visible || document.hidden || !this.width || !this.height) return null;
       var frame = document.createElement('canvas');
       frame.width = this.canvas.width;
       frame.height = this.canvas.height;
-      frame.getContext('2d', { alpha: false }).drawImage(this.canvas, 0, 0);
+      var ctx = context2D(frame, { alpha: false });
+      if (!ctx) return null;
+      ctx.drawImage(this.canvas, 0, 0);
       this.ghostT0 = now();
       return frame;
     }
@@ -1215,6 +1351,7 @@
     }
 
     _updateStatus() {
+      if (!this.statusEl) return;
       // 播报节点和卡片是兄弟元素。卡片单独指定的语言需要同步，祖先的语言则自然继承。
       var lang = this.root.getAttribute('lang');
       if (lang !== this.statusEl.getAttribute('lang')) {
@@ -1257,20 +1394,22 @@
       var active = this.mode === 'task' ? typeof this._taskAction() === 'function' : this.state !== 'loading' && !!(this.image || this.src);
       this.root.tabIndex = active ? 0 : -1;
       this.root.setAttribute('role', active ? 'button' : 'group');
-      this.root.setAttribute('aria-label', this.opt.alt + '. ' + label + (active ? '. ' + labels.again : ''));
+      var parts = [this.opt.alt, label];
+      if (active) parts.push(labels.again);
+      this.root.setAttribute('aria-label', parts.filter(Boolean).join(this._copy === COPY.en ? '. ' : '。'));
     }
 
     _hud() {
       var st = this.state;
       if (st === 'failing' || st === 'failed') return;
-      var percent, label;
+      var percent, seconds;
       if (this.mode === 'task') {
-        label = formatElapsed((st === 'holding' ? this.t0 : now()) - this.startedAt);
+        seconds = Math.max(0, Math.floor(((st === 'holding' ? this.t0 : now()) - this.startedAt) / 1000));
         percent = this.hostProgress == null ? null : Math.floor(this.hostProgress * 100);
       } else if (st === 'loading' || st === 'resetting') {
-        label = '0s'; percent = 0;                            // 旧图淡出时新一轮还没开始，不沿用上一轮的进度
+        seconds = 0; percent = 0;
       } else {
-        label = Math.floor((st === 'holding' ? this.duration : this.progress * this.duration)) + 's';
+        seconds = Math.floor(st === 'holding' ? this.duration : this.progress * this.duration);
         percent = percentFor(this.progress);
       }
       if (percent !== this._shownPercent) {
@@ -1278,9 +1417,10 @@
         if (this.percentEl) this.percentEl.textContent = (percent == null ? 0 : percent) + '%';
         if (this.ringBar) this.ringBar.style.strokeDashoffset = String(RING_LENGTH * (1 - (percent || 0) / 100));
       }
-      if (label !== this._shownSeconds) {
-        this._shownSeconds = label;
-        if (this.timeEl) this.timeEl.textContent = label;
+      if (this.timeEl && seconds !== this._shownSeconds) {
+        this._shownSeconds = seconds;
+        this.timeEl.textContent = typeof this.opt.formatElapsed === 'function'
+          ? this.opt.formatElapsed(seconds, this.locale) : formatElapsed(seconds, this._copy, this.mode === 'demo');
       }
     }
 
@@ -1307,7 +1447,7 @@
     }
 
     _render(force) {
-      if ((force || (this.visible && !document.hidden)) && (this.dirty || this._animated()) && this._syncSize()) {
+      if (!this.fallbackImage && (force || (this.visible && !document.hidden)) && (this.dirty || this._animated()) && this._syncSize()) {
         var ctx = this.ctx, W = this.width, H = this.height;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.globalCompositeOperation = 'source-over';
@@ -1431,8 +1571,10 @@
           layer.filter = 'blur(' + blur.toFixed(2) + 'px)';
           this._paintSource(layer, dx, dy, w, h);
           layer.filter = 'none';
-        } else {
+        } else if (this.scratchCtx) {
           this._drawBlurred(dx, dy, w, h, blur);
+        } else {
+          this._paintSource(layer, dx, dy, w, h);
         }
       } else {
         this._paintSource(layer, dx, dy, w, h);
@@ -1607,5 +1749,5 @@
     }
   }
 
-  return { AiImageLoader: AiImageLoader };
+  return AiImageLoader;
 });

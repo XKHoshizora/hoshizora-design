@@ -176,12 +176,15 @@
       <input type="number" id="waitSeconds" inputmode="numeric" min="1" max="600" step="1" value="62">
       <span class="note">1～600 秒</span>
     </div>
-    <ol class="log" id="log" aria-live="polite"></ol>
+    <ol class="log" id="log" aria-label="任务事件"></ol>
     <details class="example">
       <summary>最小接入示例</summary>
-      <pre><code>const loader = new AiImageLoader(document.getElementById('slot'), {
+      <pre><code>import { AiImageLoader } from './ai-image-loader.mjs';
+
+const loader = new AiImageLoader(document.getElementById('slot'), {
   onComplete() { /* 结果已展示 */ },
   onError(reason) { /* 展示错误 */ },
+  onFailureShown(reason) { /* 失败提示已显示，可安排退场 */ },
   onRetry: submit,                  // 失败后重试
   onRegenerate: submit,             // 成功后再生成一张
 });
@@ -548,6 +551,7 @@ async function submit() {
         logEvent('失败（onError）：' + reason);
       }
     },
+    onFailureShown: function () { if (inTask) logEvent('失败提示已显示（onFailureShown）'); },
     onRetry: function () {
       if (retryHook) { logEvent('用户重试（onRetry）'); retryHook(); }
       else runScenario(lastScenario || 'unknown', '用户重试（onRetry）');
@@ -641,33 +645,26 @@ async function submit() {
 
   // 卡片文案的语言。lang 写在卡片上，浏览器据此为汉字选中文或日文字形
   var LANGS = [
-    { id: 'en', label: 'English', queued: 'Queued', labels: {
-      creating: 'Creating image', waiting: 'Generating', ready: 'Image ready',
-      failed: 'Generation failed', regenerate: 'Regenerate', again: 'Activate to generate again.' } },
-    { id: 'zh-CN', label: '中文', queued: '排队中', labels: {
-      creating: '正在生成图片', waiting: '生成中', ready: '图片已生成',
-      failed: '生成失败', regenerate: '重新生成', again: '按下可重新生成' } },
-    { id: 'ja', label: '日本語', queued: '順番待ち', labels: {
-      creating: '画像を作成中', waiting: '生成中', ready: '画像が完成しました',
-      failed: '生成に失敗しました', regenerate: '再生成', again: '押すと再生成します' } }
+    { id: 'zh-CN', label: '中文', queued: '排队中' },
+    { id: 'en', label: 'English', queued: 'Queued' },
+    { id: 'ja', label: '日本語', queued: '順番待ち' }
   ];
-  var cardLanguage = LANGS[0];
+  var pageLanguage = loader.locale.toLowerCase().split('-')[0];
+  var cardLanguage = LANGS.find(function (lang) { return lang.id.split('-')[0] === pageLanguage; }) || LANGS[1];
   var langs = $('langs');
-  LANGS.forEach(function (lang, i) {
+  LANGS.forEach(function (lang) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'chip'; b.textContent = lang.label; b.lang = lang.id;
-    b.setAttribute('aria-pressed', String(i === 0));
+    b.setAttribute('aria-pressed', String(lang === cardLanguage));
     b.addEventListener('click', function () {
       Array.prototype.forEach.call(langs.children, function (c) { c.setAttribute('aria-pressed', 'false'); });
       b.setAttribute('aria-pressed', 'true');
       cardLanguage = lang;
-      loader.root.lang = lang.id;
-      loader.setLabels(lang.labels);
+      loader.setLocale(lang.id);
       if (queuedTask) queuedTask.setStage(lang.queued);
     });
     langs.appendChild(b);
   });
-  loader.root.lang = cardLanguage.id;
 
   var loop = $('loop');
   loop.addEventListener('click', function () {
