@@ -248,6 +248,7 @@
     '.ail-fail-text{max-width:calc(100% - 32px);overflow-wrap:anywhere;text-align:center;font-size:14px;font-weight:500;color:rgba(255,255,255,.92)}',
     '.ail-retry{display:flex;align-items:center;gap:6px;height:32px;margin-top:2px;padding:0 14px 0 12px;border-radius:999px;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);color:#fff;font-size:13px;font-weight:500;pointer-events:auto;transition:background .15s}',
     '.ail-retry:hover{background:rgba(255,255,255,.22)}',
+    '.ail-status{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
     '@media (prefers-color-scheme:dark){',
     '.ail{color:#fff}',
     '.ail:focus-visible{box-shadow:0 0 0 2px rgba(255,255,255,.3),0 0 0 6px transparent}',
@@ -322,16 +323,29 @@
       if (!container) throw new Error('AiImageLoader: 需要传入一个容器元素');
       injectStyles();
       this.host = container;
-      this.opt = Object.assign({
+      var defaults = {
         src: '', alt: 'Generated image', duration: 10, loop: true, color: '#ffffff',
         hold: 3.2, reset: 0.9, reveal: 0.8, density: 'auto',
         showHeader: true, showPill: true, className: '', style: null,
         labels: {}, onComplete: null, onError: null, onResult: null, onRetry: null, onRegenerate: null
-      }, options);
-      this.opt.labels = Object.assign({
+      };
+      var labelDefaults = {
         creating: 'Creating image', waiting: 'Generating', ready: 'Image ready',
         failed: 'Generation failed', regenerate: 'Regenerate', again: 'Activate to generate again.'
-      }, this.opt.labels);
+      };
+      this.opt = Object.assign({}, defaults, options);
+      this.opt.labels = Object.assign({}, labelDefaults, this.opt.labels);
+      // 透传进来的 undefined / null 不覆盖默认值；时长类选项必须是有限数字
+      Object.keys(defaults).forEach(function (key) {
+        if (this.opt[key] == null) this.opt[key] = defaults[key];
+      }, this);
+      Object.keys(labelDefaults).forEach(function (key) {
+        if (this.opt.labels[key] == null) this.opt.labels[key] = labelDefaults[key];
+      }, this);
+      ['hold', 'reset', 'reveal'].forEach(function (key) {
+        var value = Number(this.opt[key]);
+        this.opt[key] = Number.isFinite(value) ? value : defaults[key];
+      }, this);
 
       this.state = 'loading';     // loading | generating | holding | resetting | waiting | receiving | revealing | failing | failed
       this.phase = '';            // 对外的几种状态：generating | ready | failing | failed
@@ -349,6 +363,8 @@
       this.failFrom = 0;          // 失败时图片层显现了多少
       this.failDots = null;       // 失败时点阵停在哪个进度；null 表示当时没有点阵
       this.failPop = false;       // 失败时点阵是否需要先淡入（当时并不在画面上）
+      this.failPopFrom = 0;       // 淡入的起点：失败时地面点已经有多亮
+      this.failWaitLayout = false; // 失败时画面上是不是等待点阵
       this.failOrigin = '';       // 失败时正在绘制的阶段
       this.stage = null;          // 宿主给的排队阶段文案
       this.hostProgress = null;   // 宿主给的真实进度；null 表示未知
@@ -502,7 +518,12 @@
       this._load(src);
     }
 
-    setDuration(seconds) { this.opt.duration = seconds; this._arm(); }
+    setDuration(seconds) {
+      this.opt.duration = seconds;
+      // 播放中改时长：保持当前进度不变，只改变剩余部分的速度
+      if (this.state === 'generating') this.t0 = now() - this.progress * this.duration * 1000;
+      this._arm();
+    }
     setLoop(loop) { this.opt.loop = !!loop; this._arm(); }
     setColor(hex) {
       this.opt.color = hex; this.base = parseDotColor(hex);
@@ -540,6 +561,7 @@
       this.root.removeEventListener('click', this._onClick);
       this.root.removeEventListener('keydown', this._onKey);
       this.root.remove();
+      this.statusEl.remove();
       this._deferred = this._resultFrame = this.image = this.pixels = this.layout = this.waitLayout = null;
     }
 
@@ -626,6 +648,11 @@
       this._hasFilter = typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype;
 
       this.host.appendChild(root);
+
+      // 完成 / 失败的播报。按钮的子节点不进无障碍树，所以放在卡片外面，紧跟其后
+      this.statusEl = el('span', 'ail-status');
+      this.statusEl.setAttribute('role', 'status');
+      this.host.appendChild(this.statusEl);
     }
 
     _bind() {
@@ -843,7 +870,7 @@
       this._clearTimer();
       if (this.dead || this.frozen) return;
       var at = this._deadline();
-      if (at === Infinity) return;
+      if (!Number.isFinite(at)) return;
       this.timer = setTimeout(this._onTimer, Math.max(0, at - now()));
     }
 
@@ -982,11 +1009,16 @@
       this.frozen = false;
       var st = this.state;
       var dots = st === 'generating' || st === 'revealing';
-      this.failFrom = st === 'holding' ? 1 : dots ? smoothstep(0.64, 1, this.progress) : 0;
+      var resetting = st === 'resetting';
+      // 旧图淡出途中失败：从当前的图片透明度和地面点亮度接着走，不让画面跳变
+      this.failFrom = st === 'holding' ? 1 : dots ? smoothstep(0.64, 1, this.progress)
+        : resetting ? this.resetFrom * (1 - smoothstep(0, 0.75, this.resetT)) : 0;
       this.failOrigin = st === 'receiving' ? 'waiting' : st;
       var waiting = this.failOrigin === 'waiting';
       this.failDots = dots || waiting ? this.progress : st === 'holding' ? null : 0;
       this.failPop = !waiting && (!dots || this.progress < 0.02);
+      this.failPopFrom = !resetting ? 0 : this.resetFrom === 0 && this.resetDots === 0 ? 1 : smoothstep(0.35, 1, this.resetT);
+      this.failWaitLayout = waiting || (resetting && this.resetNext === 'waiting');
       this.failT = 0;
       if (this.reduced) {
         this._setState('failed'); this._setPhase('failed');
@@ -1012,8 +1044,14 @@
 
     _setPhase(phase) {
       if (phase !== this.phase) {
+        var wasFailing = this.phase === 'failing';
         this.phase = phase;
         this.root.dataset.state = phase;
+        // 生成中清空，下一次同样的结果才会再次播报；failing → failed 文案相同，不重复
+        if (!(wasFailing && phase === 'failed')) {
+          var labels = this.opt.labels;
+          this.statusEl.textContent = phase === 'ready' ? labels.ready : phase === 'generating' ? '' : labels.failed;
+        }
       }
       this._updateAria();        // 阶段没变时也要刷新：图片描述或等待文案可能变了
     }
@@ -1060,8 +1098,8 @@
       if (this.mode === 'task') {
         label = formatElapsed((st === 'holding' ? this.t0 : now()) - this.startedAt);
         percent = this.hostProgress == null ? null : Math.floor(this.hostProgress * 100);
-      } else if (st === 'loading') {
-        label = '0s'; percent = 0;
+      } else if (st === 'loading' || st === 'resetting') {
+        label = '0s'; percent = 0;                            // 旧图淡出时新一轮还没开始，不沿用上一轮的进度
       } else {
         label = Math.floor((st === 'holding' ? this.duration : this.progress * this.duration)) + 's';
         percent = percentFor(this.progress);
@@ -1140,7 +1178,7 @@
         }
         if (this.image) this._drawImage(this.failFrom * (1 - smoothstep(0, 0.5, this.failT)), cover);
         if (this.failDots !== null) {
-          this._drawDots(this._layoutFor(cover, this.failOrigin === 'waiting'), this.failDots, this.failPop ? smoothstep(0, 0.25, this.failT) : 1, this.failT);
+          this._drawDots(this._layoutFor(cover, this.failWaitLayout), this.failDots, this.failPop ? lerp(this.failPopFrom, 1, smoothstep(0, 0.25, this.failT)) : 1, this.failT);
         }
         return;
       }
