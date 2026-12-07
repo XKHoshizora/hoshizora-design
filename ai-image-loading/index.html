@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>AI 图片生成 · 等待动画</title>
 <link rel="icon" href="data:,">
 <style>
@@ -19,22 +19,25 @@
   * { box-sizing: border-box; }
   html, body { min-height: 100%; }
   body {
-    margin: 0; display: grid; place-items: center; padding: 40px 20px;
+    --page-y: 40px; --page-x: 20px;
+    margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center;
+    padding: max(var(--page-y), env(safe-area-inset-top, 0px)) max(var(--page-x), env(safe-area-inset-right, 0px))
+             max(var(--page-y), env(safe-area-inset-bottom, 0px)) max(var(--page-x), env(safe-area-inset-left, 0px));
     background: var(--bg); color: var(--fg);
     font: 400 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   }
-  .page { display: flex; flex-direction: column; align-items: center; gap: 22px; width: 100%; max-width: 400px; }
-  .stage { display: flex; justify-content: center; width: 100%; border-radius: 24px; transition: outline-color .15s; }
+  .page { display: flex; flex-direction: column; align-items: center; gap: 22px; width: 100%; min-width: 0; max-width: 400px; }
+  .stage { display: flex; justify-content: center; width: 100%; min-width: 0; border-radius: 24px; scroll-margin-top: max(var(--page-y), env(safe-area-inset-top, 0px)); transition: outline-color .15s; }
   .page.drag .stage { outline: 2px dashed var(--muted); outline-offset: 8px; }
 
   .panel {
-    display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 16px;
+    display: flex; flex-direction: column; gap: 12px; width: 100%; min-width: 0; padding: 16px;
     border-radius: 18px; background: var(--panel); box-shadow: 0 0 0 1px var(--line);
   }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 32px; }
   .actions { display: flex; gap: 10px; margin-left: auto; }
   .label { flex: none; width: 62px; color: var(--muted); font-size: 13px; }
-  .grow { flex: 1; }
+  .note { color: var(--muted); font-size: 12px; }
 
   button { font: inherit; color: inherit; cursor: pointer; }
   .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -42,29 +45,86 @@
     width: 48px; height: 32px; padding: 0; overflow: hidden; border: 0; border-radius: 8px;
     background: #000; box-shadow: 0 0 0 1px var(--line); opacity: .65; transition: opacity .15s, box-shadow .15s;
   }
-  .thumb canvas { display: block; width: 100%; height: 100%; }
+  .thumb canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
   .thumb:hover { opacity: 1; }
   .thumb[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--fg); }
-  .ghost, .primary { flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 999px; font-size: 13px; font-weight: 500; }
+  .ghost, .primary, .chip { flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 999px; font-size: 13px; font-weight: 500; }
   .ghost { background: var(--ctl); }
   .ghost:hover { background: var(--line); }
   .primary { background: var(--accent); color: var(--accent-fg); }
   .primary:hover { opacity: .88; }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+  button:disabled { cursor: default; opacity: .45; }
+  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 
   input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--fg); }
+  input[type="number"] {
+    width: 72px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px;
+    background: var(--ctl); color: inherit; font: inherit; font-variant-numeric: tabular-nums;
+  }
   output { flex: none; width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
 
   .swatches { display: flex; gap: 10px; }
-  .swatch { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); transition: box-shadow .15s; }
-  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--fg); }
+  .swatch { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; }
+  .swatch::before { content: ""; width: 24px; height: 24px; border-radius: 50%; background: var(--swatch); box-shadow: 0 0 0 1px var(--line); transition: box-shadow .15s; }
+  .swatch[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--fg); }
 
-  .switch { position: relative; flex: none; width: 40px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: var(--ctl); transition: background .2s; }
-  .switch i { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s; }
-  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: transparent; }
+  .switch::before { content: ""; width: 40px; height: 24px; border-radius: 999px; background: var(--ctl); transition: background .2s; }
+  .switch i { position: absolute; top: calc(50% - 9px); left: calc(50% - 17px); width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s; }
+  .switch[aria-checked="true"]::before { background: var(--accent); }
   .switch[aria-checked="true"] i { transform: translateX(16px); background: var(--accent-fg); }
 
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { height: 30px; padding: 0 12px; background: var(--ctl); font-size: 12px; }
+  .chip:hover { background: var(--line); }
+  .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+  .log {
+    display: flex; flex-direction: column; gap: 4px; min-height: 18px; margin: 0; padding: 0; list-style: none;
+    color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .log li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .log li:last-child { color: var(--fg); }
+  .example { min-width: 0; font-size: 12px; }
+  .example summary { cursor: pointer; color: var(--muted); }
+  .example pre {
+    margin: 8px 0 0; padding: 10px; overflow-x: auto; border-radius: 10px; background: var(--ctl);
+    font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
   .hint { margin: 0; color: var(--muted); font-size: 12px; text-align: center; }
+
+  @media (max-width: 600px), (pointer: coarse) and (max-height: 600px) {
+    body { --page-x: 12px; --page-y: 16px; }
+    .page { gap: 16px; }
+    .panel { padding: 12px; gap: 8px; }
+  }
+  @media (pointer: coarse) {
+    .row { column-gap: 6px; row-gap: 4px; }
+    .label { width: 52px; }
+    .photo-row .label { width: auto; }
+    .thumbs { flex: 1 1 188px; gap: 4px; }
+    .thumb { flex: 1 1 44px; min-width: 44px; max-width: 64px; height: 44px; }
+    .ghost, .primary, .chip, .switch, .swatch { min-width: 44px; min-height: 44px; }
+    .switch, .swatch { border-radius: 0; }
+    .photo-row .ghost { padding-inline: 7px; }
+    .swatches { flex-wrap: wrap; gap: 0; }
+    .actions { gap: 6px; }
+    input[type="range"] { height: 44px; }
+    input[type="number"] { height: 44px; font-size: 16px; }
+    .example summary { min-height: 44px; padding-block: 13px; }
+    .log li { white-space: normal; overflow-wrap: anywhere; }
+    .hint { display: none; }
+  }
+  @media (pointer: coarse) and (max-width: 359px) {
+    .panel { padding-inline: 10px; }
+    .row { column-gap: 4px; }
+    .actions button { padding-inline: 10px; }
+  }
+  @media (pointer: coarse) and (orientation: landscape) and (min-width: 560px) {
+    .page { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); align-items: start; gap: 12px; max-width: 860px; }
+    .stage { grid-area: 1 / 1 / 3 / 2; position: sticky; top: max(var(--page-y), env(safe-area-inset-top, 0px)); justify-self: center; max-width: min(100%, calc(150svh - 96px)); }
+    .panel { grid-column: 2; }
+  }
 </style>
 </head>
 <body>
@@ -72,14 +132,14 @@
   <div class="stage" id="stage"></div>
 
   <div class="panel">
-    <div class="row">
+    <div class="row photo-row">
       <span class="label" id="lblPhoto">图片</span>
       <div class="thumbs" id="thumbs" role="group" aria-labelledby="lblPhoto"></div>
       <button class="ghost" id="upload" type="button">上传</button>
       <input type="file" id="file" accept="image/*" hidden>
     </div>
     <div class="row">
-      <label class="label" for="duration">生成时长</label>
+      <label class="label" for="duration">演示时长</label>
       <input type="range" id="duration" min="3" max="30" step="1" value="10">
       <output id="durationOut" for="duration">10s</output>
     </div>
@@ -88,13 +148,47 @@
       <div class="swatches" id="swatches" role="group" aria-labelledby="lblColor"></div>
     </div>
     <div class="row">
-      <span class="label" id="lblLoop">循环</span>
+      <span class="label" id="lblLoop">演示循环</span>
       <button class="switch" id="loop" type="button" role="switch" aria-checked="true" aria-labelledby="lblLoop"><i></i></button>
       <span class="actions">
         <button class="ghost" id="fail" type="button">模拟失败</button>
         <button class="primary" id="generate" type="button">重新生成</button>
       </span>
     </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <span class="label" id="lblTask">真实任务</span>
+      <span class="note">模拟宿主调用：提交 → 等待 → 交付结果或失败</span>
+    </div>
+    <div class="chips" id="scenarios" role="group" aria-labelledby="lblTask"></div>
+    <div class="row">
+      <label class="label" for="waitSeconds">等待秒数</label>
+      <input type="number" id="waitSeconds" inputmode="numeric" min="1" max="600" step="1" value="62">
+      <span class="note">1～600 秒</span>
+    </div>
+    <ol class="log" id="log" aria-live="polite"></ol>
+    <details class="example">
+      <summary>最小接入示例</summary>
+      <pre><code>const loader = new AiImageLoader(document.getElementById('slot'), {
+  onComplete() { /* 结果已展示 */ },
+  onError(reason) { /* 展示错误 */ },
+  onRetry: submit,                  // 失败后重试
+  onRegenerate: submit,             // 成功后再生成一张
+});
+
+async function submit() {
+  const task = loader.start();      // 立刻出现点阵和已等待时间
+  task.setStage('排队中');           // 可选：排队阶段文案
+  try {
+    const url = await generate(prompt);
+    task.resolve(url);              // 图片可绘制后约 0.8 秒显影
+  } catch (err) {
+    task.fail(err);                 // 点阵下落消散，出现"重新生成"
+  }
+}</code></pre>
+    </details>
   </div>
 
   <p class="hint">也可以把图片直接拖到页面上</p>
@@ -308,9 +402,146 @@
     }
     return cache[i];
   }
+  var selectedPhoto = { src: sampleCanvas(0), alt: SAMPLES[0].name };
+
+  /* ───────── 真实任务模拟：记录事件时间 ───────── */
+
+  var logEl = $('log');
+  var taskStart = 0;
+  var inTask = false;        // 当前是不是真实任务（区分演示动画的 onComplete）
+  var lastScenario = null;
+  var retryHook = null;      // 失败后点"重新生成"时要执行的动作
+  var timers = [];
+
+  function logEvent(text) {
+    var li = document.createElement('li');
+    li.textContent = ((performance.now() - taskStart) / 1000).toFixed(1) + 's  ' + text;
+    logEl.appendChild(li);
+    while (logEl.children.length > 8) logEl.removeChild(logEl.firstChild);
+  }
+  function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  function waitSeconds() {
+    var input = $('waitSeconds');
+    var seconds = input.valueAsNumber;
+    seconds = Number.isFinite(seconds) ? Math.max(1, Math.min(600, Math.round(seconds))) : 62;
+    input.value = String(seconds);
+    return seconds;
+  }
+  function showPreviewOnTouch() {
+    if (!matchMedia('(pointer: coarse)').matches) return;
+    var stage = $('stage'), rect = stage.getBoundingClientRect();
+    var viewport = window.visualViewport;
+    var top = viewport ? viewport.offsetTop : 0;
+    var bottom = top + (viewport ? viewport.height : window.innerHeight);
+    if (rect.top >= top - 1 && rect.bottom <= bottom + 1) return;
+    stage.scrollIntoView({ block: 'start', inline: 'nearest', behavior: loader.reduced ? 'auto' : 'smooth' });
+  }
+  function startTask() {
+    $('generate').disabled = true;
+    $('fail').disabled = false;
+    var task = loader.start();
+    showPreviewOnTouch();
+    return task;
+  }
+  var scenarios = {
+    // 提交时没有 URL：先等待，n 秒后宿主交付结果
+    unknown: function (n, photo) {
+      var task = startTask();
+      logEvent('提交任务（没有图片地址）');
+      later(n * 1000, function () { task.resolve(photo.src, photo.alt); });
+    },
+    // 提交时没有 URL，但宿主有排队阶段和真实进度
+    progress: function (n, photo) {
+      var task = startTask();
+      task.setStage('排队中');
+      logEvent('提交任务，阶段：排队中');
+      later(Math.min(2000, n * 200), function () { task.setStage('生成中'); });
+      var step = 0;
+      (function report() {
+        step++;
+        task.setProgress(Math.min(0.95, step / n * 0.95));
+        if (step < n) later(1000, report);
+      })();
+      later(n * 1000, function () { task.setStage(''); task.resolve(photo.src, photo.alt); });
+    },
+    // 提交时已有 URL，但图片 n 秒后才下载完
+    slow: function (n, photo) {
+      var task = startTask();
+      var img = new Image();
+      task.resolve(img, photo.alt);
+      logEvent('提交任务并交付 URL，图片 ' + n + ' 秒后到达');
+      later(n * 1000, function () { img.src = typeof photo.src === 'string' ? photo.src : photo.src.toDataURL(); });
+    },
+    // 等待中失败；点"重新生成"会重新提交同一个场景
+    fail: function (n) {
+      var task = startTask();
+      logEvent('提交任务');
+      later(n * 1000, function () { task.fail('模拟：生成服务返回 500'); });
+    },
+    // 任务 A 失败 → 重试成任务 B → A 的结果晚到（应被忽略）→ B 正常交付
+    stale: function (n) {
+      var a = startTask();
+      logEvent('提交任务 A');
+      later(3000, function () { a.fail('模拟：任务 A 超时'); });
+      retryHook = function () {
+        retryHook = null;
+        var b = startTask();
+        logEvent('重新提交任务 B');
+        later(4000, function () { a.resolve(sampleCanvas(0), 'A 的晚到结果'); logEvent('任务 A 的结果晚到（应被忽略）'); });
+        later(n * 1000, function () { b.resolve(sampleCanvas(1), 'B 的结果'); });
+      };
+    }
+  };
+
+  function runScenario(name, action) {
+    clearTimers();
+    retryHook = null;
+    lastScenario = name;
+    inTask = true;
+    logEl.innerHTML = '';
+    taskStart = performance.now();
+    if (action) logEvent(action);
+    Array.prototype.forEach.call($('scenarios').children, function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.scenario === name));
+    });
+    scenarios[name](waitSeconds(), selectedPhoto);
+  }
+
+  function leaveTask() {
+    clearTimers();
+    inTask = false;
+    retryHook = null;
+    $('generate').disabled = false;
+    $('fail').disabled = false;
+    logEl.innerHTML = '';
+    Array.prototype.forEach.call($('scenarios').children, function (b) { b.setAttribute('aria-pressed', 'false'); });
+  }
 
   var loader = new AiImageLoader($('stage'), {
-    src: sampleCanvas(0), alt: SAMPLES[0].name, duration: 10, loop: true, color: '#ffffff'
+    src: selectedPhoto.src, alt: selectedPhoto.alt, duration: 10, loop: true, color: '#ffffff',
+    onResult: function () { logEvent('结果图片可绘制（onResult）'); },
+    onComplete: function () {
+      if (inTask) {
+        $('generate').disabled = false;
+        $('fail').disabled = true;
+        logEvent('结果已展示（onComplete）');
+      }
+    },
+    onError: function (reason) {
+      if (inTask) {
+        $('generate').disabled = false;
+        $('fail').disabled = true;
+        logEvent('失败（onError）：' + reason);
+      }
+    },
+    onRetry: function () {
+      if (retryHook) { logEvent('用户重试（onRetry）'); retryHook(); }
+      else runScenario(lastScenario || 'unknown', '用户重试（onRetry）');
+    },
+    onRegenerate: function () {
+      runScenario(lastScenario || 'unknown', '用户重新生成（onRegenerate）');
+    }
   });
   window.loader = loader;   // 方便在控制台里试 loader.seek(0.4)
 
@@ -320,6 +551,14 @@
   function markThumb(i) {
     Array.prototype.forEach.call(thumbs.children, function (b, k) { b.setAttribute('aria-pressed', String(k === i)); });
   }
+  function selectPhoto(src, alt, index) {
+    var previous = selectedPhoto.src;
+    selectedPhoto = { src: src, alt: alt };
+    leaveTask();
+    markThumb(index);
+    loader.setSource(src, alt);
+    if (typeof previous === 'string') URL.revokeObjectURL(previous);
+  }
   SAMPLES.forEach(function (sample, i) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'thumb'; b.title = sample.name; b.setAttribute('aria-label', sample.name);
@@ -328,20 +567,15 @@
     t.getContext('2d').drawImage(sampleCanvas(i), 0, 0, t.width, t.height);
     b.appendChild(t);
     b.addEventListener('click', function () {
-      markThumb(i);
-      loader.setSource(sampleCanvas(i), sample.name);
+      selectPhoto(sampleCanvas(i), sample.name, i);
     });
     thumbs.appendChild(b);
   });
   markThumb(0);
 
-  var objectUrl = null;
   function useFile(file) {
     if (!file || !/^image\//.test(file.type)) return;
-    markThumb(-1);
-    if (objectUrl) URL.revokeObjectURL(objectUrl);   // 上一张已经不用了，释放掉
-    objectUrl = URL.createObjectURL(file);
-    loader.setSource(objectUrl, file.name.replace(/\.[^.]+$/, ''));
+    selectPhoto(URL.createObjectURL(file), file.name.replace(/\.[^.]+$/, ''), -1);
   }
   $('upload').addEventListener('click', function () { $('file').click(); });
   $('file').addEventListener('change', function (e) { useFile(e.target.files[0]); e.target.value = ''; });
@@ -364,7 +598,7 @@
   COLORS.forEach(function (color, i) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'swatch'; b.title = color.name; b.setAttribute('aria-label', color.name);
-    b.style.background = color.value;
+    b.style.setProperty('--swatch', color.value);
     b.setAttribute('aria-pressed', String(i === 0));
     b.addEventListener('click', function () {
       Array.prototype.forEach.call(swatches.children, function (s) { s.setAttribute('aria-pressed', 'false'); });
@@ -381,8 +615,26 @@
     loader.setLoop(on);
   });
 
-  $('fail').addEventListener('click', function () { loader.fail('模拟的失败'); });
-  $('generate').addEventListener('click', function () { loader.play(); });
+  $('fail').addEventListener('click', function () { loader.fail('模拟的失败'); showPreviewOnTouch(); });
+  $('generate').addEventListener('click', function () {
+    if (!inTask) showPreviewOnTouch();
+    loader.play();
+  });
+
+  var chips = $('scenarios');
+  [
+    { id: 'unknown', label: '长等待 · 未知进度' },
+    { id: 'progress', label: '长等待 · 有进度' },
+    { id: 'slow', label: '已有 URL · 慢下载' },
+    { id: 'fail', label: '等待中失败' },
+    { id: 'stale', label: '失败重试 · 旧任务晚到' }
+  ].forEach(function (s) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.dataset.scenario = s.id;
+    b.textContent = s.label; b.setAttribute('aria-pressed', 'false');
+    b.addEventListener('click', function () { runScenario(s.id); });
+    chips.appendChild(b);
+  });
 })();
 </script>
 </body>

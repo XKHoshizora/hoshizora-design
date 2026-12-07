@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AiImageLoader 浏览器回归测试</title>
+<style>
+  body { margin: 16px; font: 14px/1.5 system-ui, sans-serif; }
+  #fixture { width: min(320px, 90vw); height: 255px; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>AiImageLoader 浏览器回归测试</h1>
+<div id="fixture"></div>
+<pre id="results" role="status"></pre>
+<script src="../ai-image-loader.js"></script>
+<script>
+(async function () {
+  'use strict';
+  const mount = document.getElementById('fixture');
+  const output = document.getElementById('results');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  let failures = 0;
+
+  function assert(condition, message) {
+    if (!condition) throw new Error(message);
+  }
+
+  async function until(condition) {
+    const deadline = performance.now() + 5000;
+    while (!condition()) {
+      assert(performance.now() < deadline, '等待状态变化超时');
+      await sleep(25);
+    }
+  }
+
+  async function test(name, options, run) {
+    const loader = new AiImageLoader(mount, { loop: false, reset: 0, reveal: 0.12, ...options });
+    try {
+      await run(loader);
+      output.textContent += '通过　' + name + '\n';
+    } catch (error) {
+      failures++;
+      output.textContent += '失败　' + name + '　' + error.message + '\n';
+    } finally {
+      loader.destroy();
+    }
+  }
+
+  function colorImage(color) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 240;
+    canvas.height = 160;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  function pixels(loader) {
+    const copy = document.createElement('canvas');
+    copy.width = loader.canvas.width;
+    copy.height = loader.canvas.height;
+    const ctx = copy.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(loader.canvas, 0, 0);
+    return ctx.getImageData(0, 0, copy.width, copy.height).data;
+  }
+
+  function centerColor(loader) {
+    const { width, height } = loader.canvas;
+    const offset = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
+    const data = pixels(loader);
+    return (data[offset] << 16) | (data[offset + 1] << 8) | data[offset + 2];
+  }
+
+  const red = colorImage('#ff0000');
+  const green = colorImage('#00ff00');
+
+  await test('稳定等待的漂浮和失败过渡', {}, async loader => {
+    const task = loader.start();
+    await until(() => loader.progress >= 0.30);
+    await new Promise(requestAnimationFrame);  // 等待对应的画布帧，减少动态效果时进度会同步就位
+    const first = pixels(loader);
+    await sleep(600);
+    const last = pixels(loader);
+    const changed = first.some((value, i) => value !== last[i]);
+    assert(changed === !reduced, '两帧的像素变化与系统动效偏好不符');
+    task.fail('测试失败');
+    if (reduced) {
+      assert(loader.state === 'failed', '减少动态效果时应立即展示失败');
+    } else {
+      // 在同一刷新时刻画失败过渡的零时刻，精确比较起点。
+      loader._render();
+      const start = pixels(loader);
+      assert(last.every((v, i) => v === start[i]), '失败过渡未沿用等待画面');
+    }
+  });
+
+  await test('结果回调内提交新任务', {}, async loader => {
+    let next;
+    let completed = 0;
+    loader.opt.onComplete = () => completed++;
+    loader.opt.onResult = () => { if (!next) next = loader.start(); };
+    loader.start().resolve(red, '旧任务');
+    await sleep(220);
+    assert(loader.state === 'waiting' && completed === 0, '旧任务提前完成了新任务');
+    next.resolve(green, '新任务');
+    await until(() => completed === 1);
+    next.fail('迟到的失败');
+    assert(loader.image === green && loader.state === 'holding', '新任务结果被覆盖');
+  });
+
+  await test('同一任务在结果回调内替换正在下载的图片', {}, async loader => {
+    const next = new Image();
+    let completed = 0;
+    const task = loader.start();
+    loader.opt.onComplete = () => completed++;
+    loader.opt.onResult = img => { if (img === red) task.resolve(next, '替换结果'); };
+    task.resolve(red);
+    await sleep(220);
+    assert(loader.state === 'receiving' && completed === 0, '替换结果未到，旧图已显示');
+    next.src = green.toDataURL();
+    await until(() => completed === 1);
+    assert(loader.image === next, '完成的不是最后交付的图片');
+  });
+
+  await test('结果回调里报告失败', {}, async loader => {
+    let errors = 0;
+    let successes = 0;
+    loader.opt.onError = () => errors++;
+    loader.opt.onComplete = () => successes++;
+    const task = loader.start();
+    loader.opt.onResult = () => task.fail('宿主拒绝结果');
+    task.resolve(red);
+    await until(() => loader.state === 'failed' || successes > 0);
+    assert(errors === 1 && successes === 0, '同一任务同时触发了成功和错误');
+    assert(loader.root.tabIndex === -1, '只读失败卡片暴露了无法执行的操作');
+  });
+
+  await test('成功后的键盘重新生成', {}, async loader => {
+    let calls = 0;
+    loader.opt.onRegenerate = () => { calls++; loader.start(); };
+    loader.start().resolve(red);
+    await until(() => loader.state === 'holding');
+    assert(loader.root.getAttribute('role') === 'button', '成功态没有重新生成入口');
+    loader.root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    assert(calls === 1 && loader.root.tabIndex === -1, '操作未发起新任务或被重复处理');
+  });
+
+  await test('同尺寸稀疏点阵换图', { density: 'sparse' }, loader => {
+    loader.setSource(red);
+    loader.seek(0.60);
+    loader.setSource(green);
+    loader.seek(0.60);
+    const data = pixels(loader);
+    let r = 0, g = 0;
+    for (let i = 0; i < data.length; i += 4) { r += data[i]; g += data[i + 1]; }
+    assert(g > 0 && g > r * 2, '粒子颜色仍然取自上一张图片');
+  });
+
+  await test('完成回调里可以读取可见画布的最终帧', { reveal: 0 }, async loader => {
+    let color;
+    loader.opt.onComplete = () => { color = centerColor(loader); };
+    loader.start().resolve(green);
+    await until(() => color !== undefined);
+    assert(color === 0x00ff00, '完成回调读到了显影前的画面');
+  });
+
+  await test('宿主复用交付过的图片后，原任务保留结果', { reveal: 0 }, async loader => {
+    let completed = 0, errors = 0;
+    loader.opt.onComplete = () => completed++;
+    loader.opt.onError = () => errors++;
+    const img = new Image();
+    loader.start().resolve(img);
+    img.src = red.toDataURL();
+    await until(() => completed === 1);
+    img.src = green.toDataURL();
+    await img.decode();
+    const width = loader.canvas.width;
+    loader.root.style.width = '70%';
+    await until(() => loader.canvas.width !== width);
+    assert(centerColor(loader) === 0xff0000, '重绘后显示了宿主后来换上的图片');
+    const broken = new Promise(resolve => img.addEventListener('error', resolve, { once: true }));
+    img.src = 'data:image/png;base64,AA==';
+    await broken;
+    assert(loader.state === 'holding' && completed === 1 && errors === 0, '旧图片事件改变了已完成的任务');
+  });
+
+  await test('宿主在交付回调内重用画布或释放 ImageBitmap', { reveal: 0 }, async loader => {
+    const source = colorImage('#ff0000');
+    const inputs = [source];
+    if (typeof createImageBitmap === 'function') inputs.push(await createImageBitmap(source));
+    for (const input of inputs) {
+      loader.opt.onResult = received => {
+        assert(received === input, '回调没有收到宿主交付的原对象');
+        if (received === source) received.width = 1;
+        else received.close();
+      };
+      loader.start().resolve(input);
+      await until(() => loader.state === 'holding');
+      assert(centerColor(loader) === 0xff0000, '宿主复用对象后丢失了已接收的像素');
+    }
+  });
+
+  await test('显示过受限图片后可以导出下一张本地图', { reveal: 0 }, async loader => {
+    // Chromium 会限制含 foreignObject 的 Blob 图片的像素读取。此例可以完全离线运行。
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><foreignObject width="8" height="8"><div xmlns="http://www.w3.org/1999/xhtml">A</div></foreignObject></svg>';
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    try {
+      loader.start().resolve(url);
+      await until(() => loader.state === 'holding');
+      if (!loader.pixels) {
+        let denied;
+        try { loader.canvas.toDataURL(); } catch (error) { denied = error.name; }
+        assert(denied === 'SecurityError', '首张受限图片的读取状态异常');
+      }
+      loader.start().resolve(green);
+      await until(() => loader.state === 'holding');
+      assert(centerColor(loader) === 0x00ff00 && loader.canvas.toDataURL().startsWith('data:image/png'), '上一张图片影响了新图的导出');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
+
+  await test('宿主结果回调抛错后仍可完成交付', {}, async loader => {
+    const expected = new Error('宿主回调异常');
+    let caught, completed = 0;
+    loader.opt.onResult = () => { throw expected; };
+    loader.opt.onComplete = () => completed++;
+    const task = loader.start();
+    try { task.resolve(green); } catch (error) { caught = error; }
+    assert(caught === expected, '宿主无法观察自己的回调异常');
+    await until(() => completed === 1);
+    assert(loader.state === 'holding' && centerColor(loader) === 0x00ff00, '交付被卡在收图阶段');
+  });
+
+  await test('截图操作不会打断真实任务', {}, async loader => {
+    const task = loader.start();
+    loader.seek(1);
+    task.resolve(red);
+    await until(() => loader.state === 'holding');
+    assert(!loader.frozen && centerColor(loader) === 0xff0000, '截图操作占用了真实任务的状态');
+  });
+
+  await test('图片载入前指定演示帧，到图后停在指定位置', {}, async loader => {
+    const img = new Image();
+    loader.setSource(img);
+    loader.seek(0.60, { clock: 4 });
+    assert(loader.state === 'loading', '图片尚未可用就结束了加载');
+    img.src = green.toDataURL();
+    await until(() => loader.image === img);
+    const data = pixels(loader);
+    assert(loader.frozen && loader.progress === 0.60 && loader.clock === 4, '丢失指定的演示帧');
+    assert(data.some((value, i) => i % 4 === 1 && value > 32), '指定帧没有绘出粒子');
+    loader.play();
+    assert(!loader.frozen, '重播未解除冻结');
+  });
+
+  await test('真实任务接管演示重播时同步标题和键盘操作', { src: red, reset: 1 }, loader => {
+    loader.seek(1);
+    loader.play();
+    loader.start();
+    assert(loader.root.tabIndex === -1 && loader.root.getAttribute('role') === 'group', '等待期间仍然提示可以重新生成');
+    assert(loader.titleEl.textContent === loader.opt.labels.waiting, '仍在显示演示模式的标题');
+  });
+
+  const longStatus = '高分辨率图片正在等待计算资源，系统会在任务结束时交付完整结果。';
+  await test('窄卡片的长标题为计时留出空间', { labels: { ready: longStatus, failed: longStatus } }, async loader => {
+    loader.root.style.width = '220px';
+    const task = loader.start();
+    task.setStage(longStatus);
+    function checkTitle(selector) {
+      const text = loader.root.querySelector(selector);
+      const title = loader.root.querySelector('.ail-title').getBoundingClientRect();
+      assert(text.scrollWidth > text.clientWidth, '长标题没有受到可用宽度限制');
+      assert(text.getBoundingClientRect().right <= title.right + 1, '标题越过了计时区域');
+      assert(loader.root.getAttribute('aria-label').includes(longStatus), '可访问名称缺少完整状态');
+    }
+    checkTitle('.ail-title-on > span');
+    task.resolve(green);
+    await until(() => loader.state === 'holding');
+    checkTitle('.ail-title-off > span');
+    loader.start().fail('测试长标题');
+    await until(() => loader.state === 'failed');
+    checkTitle('.ail-title-fail > span');
+  });
+
+  await test('纯黑点色在等待时可见，最终图片保留原色', { color: '#000', reveal: 0 }, async loader => {
+    const task = loader.start();
+    await until(() => loader.progress >= 0.30);
+    await new Promise(requestAnimationFrame);
+    assert(pixels(loader).some((v, i) => i % 4 !== 3 && v > 32), '黑底上没有可见的等待粒子');
+    task.resolve(colorImage('#000000'));
+    await until(() => loader.state === 'holding');
+    assert(centerColor(loader) === 0, '最终图片的黑色被改变');
+  });
+
+  await test('细长图片的像素采样有尺寸上限', {}, loader => {
+    const strip = document.createElement('canvas');
+    strip.width = 2;
+    strip.height = 2048;
+    const ctx = strip.getContext('2d');
+    ctx.fillStyle = '#00ff00';
+    ctx.fillRect(0, 0, strip.width, strip.height);
+    loader.start().resolve(strip);
+    assert(loader.pixels && loader.pixels.height <= 128 && loader.pixels.width >= 1, '为窄幅长图分配了超长的采样画布');
+    assert(loader.pixels.data[1] === 255, '采样尺寸正确但颜色已丢失');
+  });
+
+  document.documentElement.dataset.result = failures ? 'failed' : 'passed';
+})();
+</script>
+</body>
+</html>
