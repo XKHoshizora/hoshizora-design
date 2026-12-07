@@ -43,10 +43,11 @@
   /* ───────── 文案 → 图标 ───────── */
   var ICON_RULES = [
     // 英文关键词只在词首匹配，避免 latest 命中 test、profile 命中 file
-    [/\b(?:search|brows|look|find|web|query)|搜索|检索|查找/i, 'search'],
-    [/\b(?:read|source|scan|review|analy|doc|file)|阅读|读取|分析/i, 'read'],
-    [/\b(?:code|run|build|compil|debug|test|execut)|运行|编译|执行|测试/i, 'code'],
-    [/\b(?:writ|draft|typ|compos|answer|reply|respond)|撰写|起草|回复/i, 'write']
+    // 中文和日文没有词边界，按词直接匹配（实行 / 実行、检索 / 検索 等两种字形都列出）
+    [/\b(?:search|brows|look|find|web|query)|搜索|检索|查找|查询|浏览|検索|調べ|探し|ウェブ/i, 'search'],
+    [/\b(?:read|source|scan|review|analy|doc|file)|阅读|读取|分析|文档|文件|読|解析|確認|資料|ファイル/i, 'read'],
+    [/\b(?:code|run|build|compil|debug|test|execut)|运行|编译|执行|测试|代码|调试|構築|実行|コード|ビルド|テスト|デバッグ/i, 'code'],
+    [/\b(?:writ|draft|typ|compos|answer|reply|respond)|撰写|起草|回复|回答|编写|输入|書|作成|執筆|返信|入力/i, 'write']
   ];
   function iconFor(label) {
     for (var i = 0; i < ICON_RULES.length; i++) {

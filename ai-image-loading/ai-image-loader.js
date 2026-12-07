@@ -24,7 +24,7 @@
  *    task.setStage('排队中');       // 可选：排队阶段文案
  *    task.setProgress(0.4);         // 可选：有真实进度时才显示百分比
  *    task.resolve(imageUrl);        // 交付结果：图片可绘制后约 0.8 秒显影
- *    task.fail(err);                // 报告失败：点阵下落消散，出现"重新生成"
+ *    task.fail(err);                // 报告失败：点阵按 failStyle 收场，出现"重新生成"
  *    // 旧任务晚到的 resolve / fail 会被忽略
  *
  * 真实任务卡片在宿主提供对应回调时显示重新生成操作。
@@ -42,7 +42,9 @@
   var SAMPLE_EDGE = 128;                       // 采样缩略图的最长边（px）
   var MIN_DURATION = 2;                        // 演示生成耗时下限（秒）
   var MAX_WIDTH = 2560;                        // 画布像素宽度上限，防止超大卡片拖慢动画
-  var FAIL_DURATION = 0.8;                     // 失败时点阵下落消散的时长（秒）
+  var FAIL_DURATION = 0.8;                     // 失败过渡的时长（秒）
+  var GHOST_MS = 300;                          // 重试时失败画面淡出的时长（毫秒）
+  var FAIL_STYLES = ['floor', 'freeze', 'glyph', 'horizon', 'grid', 'frame', 'classic'];
   var RISE_DURATION = 1.2;                     // 等待开始时点阵从地面升到云团的时长（秒）
   var WAIT_PROGRESS = 0.3;                     // 等待阶段点阵停在时间轴的哪里（云团）
   var WAIT_FRAME_MS = 1000 / 30;               // 稳定漂浮阶段的目标绘制间隔
@@ -202,10 +204,43 @@
     return L;
   }
 
+  /** 顺时针重试符号，以半径为单位。圆弧和两翼共用一个端点，缩小时也不脱节。 */
+  function buildRetryGlyph(count) {
+    var points = new Float32Array(count * 2);
+    var wingCount = Math.round(count * 0.07);
+    var arcCount = count - 2 * wingCount;
+    var tipAngle = TAU - Math.PI / 4;
+    var tipX = Math.cos(tipAngle), tipY = Math.sin(tipAngle);
+    for (var i = 0; i < count; i++) {
+      var x, y;
+      var scatter = hash(i * 9.1 + 3.3) - 0.5;
+      if (i < arcCount) {
+        var angle = lerp(0.08, tipAngle, i / (arcCount - 1));
+        var reach = 1 + scatter * 0.105 * Math.min(1, (arcCount - 1 - i) / 5);
+        x = Math.cos(angle) * reach;
+        y = Math.sin(angle) * reach;
+      } else {
+        var step = (i - arcCount) % wingCount;
+        var length = 0.40 * step / (wingCount - 1);
+        var spread = scatter * 0.085 * Math.min(1, step / 4);
+        var horizontal = i < arcCount + wingCount;
+        x = tipX + (horizontal ? -length : spread);
+        y = tipY + (horizontal ? spread : -length);
+      }
+      // 均匀采样保证笔画连续，打乱目标顺序让云团各处的粒子一起汇入箭头。
+      var slot = Math.floor(hash(i + 19) * (i + 1)) * 2;
+      points[2 * i] = points[slot];
+      points[2 * i + 1] = points[slot + 1];
+      points[slot] = x;
+      points[slot + 1] = y;
+    }
+    return points;
+  }
+
   /* ───────── 样式（只注入一次） ───────── */
   var STYLE_ID = 'ail-styles';
   var CSS = [
-    '.ail{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--ail-max-width,400px);cursor:pointer;user-select:none;-webkit-user-select:none;text-align:left;outline:none;border-radius:24px;color:#0a0a0b;font:500 14px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}',
+    '.ail{display:flex;flex-direction:column;gap:12px;width:100%;max-width:var(--ail-max-width,400px);cursor:pointer;user-select:none;-webkit-user-select:none;text-align:left;outline:none;border-radius:24px;color:#0a0a0b;font:500 14px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}',
     '.ail:focus-visible{box-shadow:0 0 0 2px rgba(10,10,11,.25),0 0 0 6px transparent}',
     '.ail[role="group"]{cursor:default}',
     '.ail[role="group"] .ail-retry,.ail[role="group"] .ail-pill-regen{display:none}',
@@ -246,8 +281,19 @@
     '.ail[data-state="failed"] .ail-fail{opacity:1;transform:none;filter:none}',
     '.ail-fail-icon{width:36px;height:36px;color:#fb7185}',
     '.ail-fail-text{max-width:calc(100% - 32px);overflow-wrap:anywhere;text-align:center;font-size:14px;font-weight:500;color:rgba(255,255,255,.92)}',
+    '.ail-retry,.ail-pill{white-space:nowrap}',
     '.ail-retry{display:flex;align-items:center;gap:6px;height:32px;margin-top:2px;padding:0 14px 0 12px;border-radius:999px;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);color:#fff;font-size:13px;font-weight:500;pointer-events:auto;transition:background .15s}',
     '.ail-retry:hover{background:rgba(255,255,255,.22)}',
+    // 有标题栏时省略重复提示；无标题栏时让失败文案和可选的重试入口一起居中。
+    '.ail:not([data-fail="classic"]) .ail-fail-icon,.ail:not([data-fail="classic"]) .ail-head + .ail-frame .ail-fail-text{display:none}',
+    '.ail:not([data-fail="classic"]) .ail-frame:first-child .ail-fail{flex-flow:row wrap;align-items:center;align-content:center;justify-content:center;gap:6px 10px;padding:0 8px}',
+    // floor / freeze / grid：右下角胶囊，和成功后的"重新生成"同位置同样式
+    '.ail[data-fail="floor"] .ail-head + .ail-frame .ail-fail,.ail[data-fail="freeze"] .ail-head + .ail-frame .ail-fail,.ail[data-fail="grid"] .ail-head + .ail-frame .ail-fail{align-items:flex-end;justify-content:flex-end;padding:12px}',
+    '.ail[data-fail="floor"] .ail-retry,.ail[data-fail="freeze"] .ail-retry,.ail[data-fail="grid"] .ail-retry{height:28px;margin:0;padding:0 10px 0 8px;background:rgba(0,0,0,.55);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);color:rgba(255,255,255,.9);font-size:12px;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}',
+    '.ail[data-fail="floor"] .ail-retry:hover,.ail[data-fail="freeze"] .ail-retry:hover,.ail[data-fail="grid"] .ail-retry:hover{background:rgba(40,40,40,.7)}',
+    // glyph / horizon：按钮在图形下方居中；frame：按钮在取景框正中（默认居中）
+    '.ail[data-fail="glyph"] .ail-head + .ail-frame .ail-fail{justify-content:flex-end;bottom:clamp(0px,13.5%,calc(100% - 34px))}',
+    '.ail[data-fail="horizon"] .ail-head + .ail-frame .ail-fail{justify-content:flex-end;bottom:clamp(0px,28.5%,calc(100% - 34px))}',
     '.ail-status{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
     '@media (prefers-color-scheme:dark){',
     '.ail{color:#fff}',
@@ -308,6 +354,10 @@
      * @param {number} [options.reset=0.9]      重播前的淡出时长（秒）
      * @param {number} [options.reveal=0.8]     真实任务的结果显影时长（秒）
      * @param {'auto'|'fine'|'sparse'} [options.density='auto']  点阵密度：auto 表示长等待用稀疏网格、显影用细网格
+     * @param {'floor'|'freeze'|'glyph'|'horizon'|'grid'|'frame'|'classic'} [options.failStyle='floor']  失败页样式：
+     *        floor 点阵落回地面；freeze 点阵原地凝固变暗；glyph 点阵聚成断开的圆环；
+     *        horizon 点阵压成一条水平线；grid 点阵排回整齐的网格；frame 点阵聚成空的取景框；
+     *        classic 点阵落出画面，黑底上显示图标和文字。可用 setFailStyle() 随时更换
      * @param {boolean} [options.showHeader=true] 是否显示标题行
      * @param {boolean} [options.showPill=true]   是否显示进度胶囊
      * @param {string} [options.className]      追加到卡片根元素上的类名
@@ -325,7 +375,7 @@
       this.host = container;
       var defaults = {
         src: '', alt: 'Generated image', duration: 10, loop: true, color: '#ffffff',
-        hold: 3.2, reset: 0.9, reveal: 0.8, density: 'auto',
+        hold: 3.2, reset: 0.9, reveal: 0.8, density: 'auto', failStyle: 'floor',
         showHeader: true, showPill: true, className: '', style: null,
         labels: {}, onComplete: null, onError: null, onResult: null, onRetry: null, onRegenerate: null
       };
@@ -364,7 +414,16 @@
       this.failDots = null;       // 失败时点阵停在哪个进度；null 表示当时没有点阵
       this.failPop = false;       // 失败时点阵是否需要先淡入（当时并不在画面上）
       this.failPopFrom = 0;       // 淡入的起点：失败时地面点已经有多亮
-      this.failWaitLayout = false; // 失败时画面上是不是等待点阵
+      this.failWaitLayout = false; // 失败画面用等待点阵还是按图片采样的点阵
+      this.failStyle = 'floor';   // 这次失败采用的样式
+      this.failReveal = false;    // 失败过渡是否沿用显影时的两层点阵
+      this.failOld = false;       // 失败时画面上是否还有需要淡出的残余点阵
+      this.failProgress = 0;      // 失败那一刻的时间轴进度
+      this.failFloor = 0;         // 失败那一刻地面点有多亮（只有旧图淡出途中才不为 0）
+      this.failResetWait = false; // 失败时是否正在淡出旧图、准备进入等待
+      this.failClock = 0;         // 失败那一刻的漂浮时钟，凝固样式从这里减速停住
+      this.ghostFrame = null;     // 重试或中断重置时，短暂保留用户看到的上一帧
+      this.ghostT0 = 0;
       this.failOrigin = '';       // 失败时正在绘制的阶段
       this.stage = null;          // 宿主给的排队阶段文案
       this.hostProgress = null;   // 宿主给的真实进度；null 表示未知
@@ -533,6 +592,39 @@
     }
 
     /**
+     * 运行中更换界面文案（比如宿主切换了语言）。只需要传要改的那几项。
+     * 字体跟随页面：给卡片或它的祖先元素设置 lang（zh-CN、ja 等），浏览器会选对应语言的字形。
+     */
+    setLabels(labels) {
+      if (this.dead || !labels) return;
+      var L = this.opt.labels;
+      Object.keys(labels).forEach(function (key) { if (labels[key] != null) L[key] = String(labels[key]); });
+      if (this.readyEl) this.readyEl.textContent = L.ready;
+      if (this.failTitleEl) this.failTitleEl.textContent = L.failed;
+      this.failTextEl.textContent = L.failed;
+      this.retryText.nodeValue = L.regenerate;
+      if (this.regenText) this.regenText.nodeValue = L.regenerate;
+      this._updateStatus();
+      this._updateTitle();
+      this._updateAria();
+    }
+
+    /**
+     * 换一套失败样式：FAIL_STYLES 里的任意一个，其他值按 'floor' 处理。
+     * 已经在失败页（或失败过渡中）时立刻按新样式重画。
+     */
+    setFailStyle(name) {
+      if (this.dead) return;
+      this.opt.failStyle = name;
+      this.root.dataset.fail = this._failStyleName();
+      if (this.state !== 'failed' && this.state !== 'failing') return;
+      this._applyFailStyle();
+      this.dirty = true;
+      if (this.state === 'failed' && this.visible && !document.hidden) this._render();
+      else this._wake();
+    }
+
+    /**
      * 演示模式中冻结在指定进度（0~1）。图片仍在加载时，到图后画出指定帧。
      * 之后调用 play() 会从头重新生成。
      */
@@ -574,6 +666,7 @@
       root.tabIndex = 0;
       root.dataset.state = 'generating';
       root.dataset.pct = 'on';
+      root.dataset.fail = this._failStyleName();
       if (this.opt.className) root.className += ' ' + this.opt.className;
       if (this.opt.style) {
         Object.keys(this.opt.style).forEach(function (key) {
@@ -591,10 +684,10 @@
         on.appendChild(this.titleEl);
         var off = el('span', 'ail-title-off');
         off.appendChild(svg(ICON_CHECK, 'ail-check'));
-        off.appendChild(el('span', '', labels.ready));
+        off.appendChild(this.readyEl = el('span', '', labels.ready));
         var bad = el('span', 'ail-title-fail');
         bad.appendChild(svg(ICON_ALERT, 'ail-alert'));
-        bad.appendChild(el('span', '', labels.failed));
+        bad.appendChild(this.failTitleEl = el('span', '', labels.failed));
         title.appendChild(on);
         title.appendChild(off);
         title.appendChild(bad);
@@ -615,10 +708,10 @@
       var fail = el('div', 'ail-fail');
       fail.setAttribute('aria-hidden', 'true');
       fail.appendChild(svg(ICON_ALERT, 'ail-fail-icon'));
-      fail.appendChild(el('span', 'ail-fail-text', labels.failed));
+      fail.appendChild(this.failTextEl = el('span', 'ail-fail-text', labels.failed));
       var retry = el('span', 'ail-retry');
       retry.appendChild(svg(ICON_REGEN, 'ail-regen-icon'));
-      retry.appendChild(document.createTextNode(labels.regenerate));
+      retry.appendChild(this.retryText = document.createTextNode(labels.regenerate));
       fail.appendChild(retry);
       frame.appendChild(fail);
 
@@ -633,7 +726,7 @@
         progressPill.appendChild(this.percentEl);
         var regenPill = el('span', 'ail-pill ail-pill-regen');
         regenPill.appendChild(svg(ICON_REGEN, 'ail-regen-icon'));
-        regenPill.appendChild(document.createTextNode(labels.regenerate));
+        regenPill.appendChild(this.regenText = document.createTextNode(labels.regenerate));
         pills.appendChild(progressPill);
         pills.appendChild(regenPill);
         frame.appendChild(pills);
@@ -679,6 +772,7 @@
         } else if (self.reduced && (self.state === 'generating' || self.state === 'resetting' || self.state === 'revealing')) {
           self._finish();                                   // 减少动效：直接给出结果
         } else if (self.reduced && self.state === 'failing') {
+          self.failT = 1;
           self._setState('failed'); self._setPhase('failed');
         } else if (self.reduced && (self.state === 'waiting' || self.state === 'receiving')) {
           self.progress = WAIT_PROGRESS;
@@ -842,6 +936,7 @@
     _stop() {
       if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
       this.last = null;
+      this.ghostFrame = null;
     }
 
     _clearTimer() {
@@ -963,6 +1058,7 @@
 
     _setState(state) {
       this.state = state;
+      if (state === 'holding' || state === 'failed' || state === 'loading') this.ghostFrame = null;
       this.t0 = now();
       this._arm();
     }
@@ -976,6 +1072,7 @@
     }
 
     _enterWaiting() {
+      this._startGhost();
       this._setState('waiting');
       this.progress = this.reduced ? WAIT_PROGRESS : 0;
       this.image = this._resultFrame = this.pixels = this.layout = null;
@@ -996,6 +1093,7 @@
       this.resetDots = finished || failed || st === 'revealing' || this.progress <= 0.04 ? 0 : this.progress;
       this.resetNext = next || 'generating';
       this.resetT = 0;
+      this._startGhost();
       this._setState('resetting');
       this._setPhase('generating');
       this._updateTitle();
@@ -1014,12 +1112,14 @@
       this.failFrom = st === 'holding' ? 1 : dots ? smoothstep(0.64, 1, this.progress)
         : resetting ? this.resetFrom * (1 - smoothstep(0, 0.75, this.resetT)) : 0;
       this.failOrigin = st === 'receiving' ? 'waiting' : st;
-      var waiting = this.failOrigin === 'waiting';
-      this.failDots = dots || waiting ? this.progress : st === 'holding' ? null : 0;
-      this.failPop = !waiting && (!dots || this.progress < 0.02);
-      this.failPopFrom = !resetting ? 0 : this.resetFrom === 0 && this.resetDots === 0 ? 1 : smoothstep(0.35, 1, this.resetT);
-      this.failWaitLayout = waiting || (resetting && this.resetNext === 'waiting');
-      this.failT = 0;
+      this.failProgress = this.progress;
+      this.failFloor = !resetting ? 0 : this.resetFrom === 0 && this.resetDots === 0 ? 1 : smoothstep(0.35, 1, this.resetT);
+      this.failResetWait = resetting && this.resetNext === 'waiting';
+      this.failClock = this.clock;
+      // 重置或重试的混合画面可能同时含有旧图、两组点阵。让失败过渡从实际可见的一帧接上。
+      if (resetting || this.ghostFrame) this.ghostFrame = this._captureFrame();
+      this._applyFailStyle();
+      this.failT = this.reduced ? 1 : 0;
       if (this.reduced) {
         this._setState('failed'); this._setPhase('failed');
         this.dirty = true;
@@ -1033,6 +1133,69 @@
       if (typeof this.opt.onError === 'function') this.opt.onError(reason);
     }
 
+    _failStyleName() {
+      var name = this.opt.failStyle;
+      return FAIL_STYLES.indexOf(name) >= 0 ? name : 'floor';
+    }
+
+    /**
+     * 按当前样式决定失败画面用哪组点阵、从哪里开始。
+     * 失败那一刻的画面记在 failOrigin / failProgress 等字段里，所以失败后换样式也能重新推导。
+     */
+    _applyFailStyle() {
+      var style = this.failStyle = this._failStyleName();
+      var st = this.failOrigin, p = this.failProgress;
+      var classic = style === 'classic';
+      var dots = st === 'generating' || st === 'revealing';
+      var waiting = st === 'waiting', resetting = st === 'resetting';
+      // 画面上有没有可以接着用的点阵；显影后段点已经基本淡完，新样式改为另起一组
+      var live = waiting || (dots && (classic || p <= 0.82));
+      this.failReveal = st === 'revealing' && live;
+      this.failOld = dots && !live;                          // 另起一组时，画面上残余的旧点要淡出而不是直接消失
+      if (classic) {
+        this.failDots = dots || waiting ? p : st === 'holding' ? null : 0;
+        this.failPop = !waiting && (!dots || p < 0.02);
+        this.failPopFrom = this.failFloor;
+        this.failWaitLayout = waiting || this.failResetWait;
+      } else if (live) {
+        this.failDots = p;
+        this.failPop = false;
+        this.failPopFrom = 0;
+        this.failWaitLayout = waiting;
+      } else {
+        // 画面上没有点阵（图片已显示、还在加载、旧图淡出中）：凝固样式淡入一团云，其余从地面开始
+        var cloud = style === 'freeze';
+        this.failDots = cloud ? WAIT_PROGRESS : 0;
+        this.failPop = true;
+        this.failPopFrom = cloud ? 0 : this.failFloor;
+        this.failWaitLayout = cloud || !resetting || this.failResetWait;
+      }
+    }
+
+    /** 只在过渡被打断时复制一次画布。截图后仍可释放原图、切换点阵布局或调整卡片尺寸。 */
+    _captureFrame() {
+      if (this.reduced || !this.visible || document.hidden || !this.width || !this.height) return null;
+      var frame = document.createElement('canvas');
+      frame.width = this.canvas.width;
+      frame.height = this.canvas.height;
+      frame.getContext('2d', { alpha: false }).drawImage(this.canvas, 0, 0);
+      this.ghostT0 = now();
+      return frame;
+    }
+
+    _ghost() {
+      if (!this.ghostFrame) return 1;
+      var elapsed = this.state === 'failing' ? this.failT * FAIL_DURATION * 1000 : now() - this.ghostT0;
+      return clamp01(elapsed / GHOST_MS);
+    }
+
+    _startGhost() {
+      var failed = this.state === 'failed' || this.state === 'failing';
+      // 受限图片的像素不能带进下一次任务，否则新任务的画布也无法导出。
+      this.ghostFrame = failed && !this._paintedUnreadable && (this.state === 'failing' || this.failStyle !== 'classic')
+        ? this._captureFrame() : null;
+    }
+
     _finish() {
       this._setState('holding');
       this.progress = 1;
@@ -1044,16 +1207,22 @@
 
     _setPhase(phase) {
       if (phase !== this.phase) {
-        var wasFailing = this.phase === 'failing';
         this.phase = phase;
         this.root.dataset.state = phase;
-        // 生成中清空，下一次同样的结果才会再次播报；failing → failed 文案相同，不重复
-        if (!(wasFailing && phase === 'failed')) {
-          var labels = this.opt.labels;
-          this.statusEl.textContent = phase === 'ready' ? labels.ready : phase === 'generating' ? '' : labels.failed;
-        }
+        this._updateStatus();
       }
       this._updateAria();        // 阶段没变时也要刷新：图片描述或等待文案可能变了
+    }
+
+    _updateStatus() {
+      // 播报节点和卡片是兄弟元素。卡片单独指定的语言需要同步，祖先的语言则自然继承。
+      var lang = this.root.getAttribute('lang');
+      if (lang !== this.statusEl.getAttribute('lang')) {
+        if (lang === null) this.statusEl.removeAttribute('lang'); else this.statusEl.lang = lang;
+      }
+      var labels = this.opt.labels;
+      var message = this.phase === 'ready' ? labels.ready : this.phase === 'generating' ? '' : labels.failed;
+      if (this.statusEl.textContent !== message) this.statusEl.textContent = message;
     }
 
     _setPct(on) { this.root.dataset.pct = on ? 'on' : 'off'; }
@@ -1146,6 +1315,14 @@
         ctx.fillStyle = '#000';
         ctx.fillRect(0, 0, W, H);
         this._draw();
+        if (this.ghostFrame) {
+          var opacity = 1 - this._ghost();
+          if (opacity > 0) {
+            ctx.globalAlpha = opacity;
+            ctx.drawImage(this.ghostFrame, 0, 0, W, H);
+            ctx.globalAlpha = 1;
+          } else this.ghostFrame = null;
+        }
         this.dirty = false;
       }
       this._hud();
@@ -1167,19 +1344,13 @@
 
     _draw() {
       var st = this.state, W = this.width, H = this.height;
-      if (st === 'loading' || st === 'failed') return;
+      if (st === 'loading') return;
       var size = this._resultFrame || (this.image ? imageSize(this.image) : null);
       var cover = size ? coverRect(W, H, size.width, size.height) : { x: 0, y: 0, w: W, h: H };
 
-      if (st === 'failing') {
-        if (this.failOrigin === 'revealing') {
-          this._drawReveal(cover, this.failDots, this.failT);
-          return;
-        }
-        if (this.image) this._drawImage(this.failFrom * (1 - smoothstep(0, 0.5, this.failT)), cover);
-        if (this.failDots !== null) {
-          this._drawDots(this._layoutFor(cover, this.failWaitLayout), this.failDots, this.failPop ? lerp(this.failPopFrom, 1, smoothstep(0, 0.25, this.failT)) : 1, this.failT);
-        }
+      if (st === 'failing' || st === 'failed') {
+        // 失败页就是失败过渡的最后一帧；classic 的最后一帧是空画面
+        if (st === 'failing' || this.failStyle !== 'classic') this._drawFail(cover);
         return;
       }
       if (st === 'waiting' || st === 'receiving') {
@@ -1189,7 +1360,7 @@
       if (!this.image) return;
 
       if (st === 'revealing') {
-        this._drawReveal(cover, this.progress, 0);
+        this._drawReveal(cover, this.progress, null);
         return;
       }
       if (st === 'resetting') {
@@ -1209,18 +1380,38 @@
       this._drawDots(this._layoutFor(cover), this.progress, 1);
     }
 
-    /** 从到图时的姿态接入显影，途中失败时让同一组粒子从原位下落。 */
-    _drawReveal(cover, progress, fall) {
+    /** 画失败过渡（failT 0~1）或失败页（failT = 1）。 */
+    _drawFail(cover) {
+      var t = this.failT;
+      // 凝固样式的漂浮时钟：速度从 1 匀减到 0，之后不再变化
+      var fx = { style: this.failStyle, t: t, clock: this.failClock + (t - t * t / 2) * FAIL_DURATION };
+      if (this.failReveal) {
+        this._drawReveal(cover, this.failDots, fx);
+        return;
+      }
+      this._drawImage(this.failFrom * (1 - smoothstep(0, 0.5, t)), cover);
+      if (this.failOld && this.image) {
+        this._drawDots(this._layoutFor(cover), this.failProgress, 1 - smoothstep(0, 0.35, t));
+      }
+      if (this.failDots !== null) {
+        var pop = this.failPop ? lerp(this.failPopFrom, 1, smoothstep(0, 0.25, t)) : 1;
+        this._drawDots(this._layoutFor(cover, this.failWaitLayout), this.failDots, pop, fx);
+      }
+    }
+
+    /** 从到图时的姿态接入显影，途中失败时让同一组粒子按失败样式离场。 */
+    _drawReveal(cover, progress, fx) {
       var k = (progress - this.revealStart) / (1 - this.revealStart);
       var blend = smoothstep(0, 0.35, k);
-      if (blend < 1) this._drawDots(this._layoutFor(cover, true), this.revealStart, 1 - blend, fall);
+      var fall = fx ? fx.t : 0;
+      if (blend < 1) this._drawDots(this._layoutFor(cover, true), this.revealStart, 1 - blend, fx);
       this._drawImage(smoothstep(0.64, 1, progress) * (1 - smoothstep(0, 0.5, fall)), cover);
-      if (blend > 0) this._drawDots(this._layoutFor(cover), progress, blend, fall);
+      if (blend > 0) this._drawDots(this._layoutFor(cover), progress, blend, fx);
     }
 
     /** 画图片层：reveal 0 = 完全模糊且只露中心一点，1 = 完全清晰 */
     _drawImage(reveal, cover) {
-      if (reveal <= 0.001) return;                           // 还没开始显现时不用画
+      if (reveal <= 0.001 || !this.image) return;            // 还没开始显现时不用画
       var W = this.width, H = this.height;
       var layer = this.layerCtx, ctx = this.ctx;
       var rest = 1 - reveal;
@@ -1295,14 +1486,25 @@
     /**
      * 画点阵。progress 0~1 是时间轴进度，fade 是整体透明度。
      * 每个点依次经历：地面 → 升空 → 落位染色 → 淡出。
-     * fall 是失败时的下落进度（0~1），可省略。
+     * fx 是失败过渡 { style, t, clock }，可省略。各样式如下：
+     *   floor   落回地面并压暗
+     *   freeze  原地减速停住并变暗
+     *   glyph   一部分点聚成一个带箭头的断开圆环（重新生成的图形），其余淡出
+     *   horizon 一部分点压成一条水平线，其余淡出
+     *   grid    所有点排回整齐的网格
+     *   frame   一部分点聚到四个角上，围出空的取景框
+     *   classic 像沙子一样落出画面
      */
-    _drawDots(L, progress, fade, fall) {
+    _drawDots(L, progress, fade, fx) {
       if (fade <= 0.01) return;
-      fall = fall || 0;
+      var style = fx ? fx.style : '', fall = fx ? fx.t : 0;
       var ctx = this.ctx, W = this.width, H = this.height, unit = this.unit;
-      var base = this.base, clock = this.clock;
+      var base = this.base, clock = style === 'freeze' ? fx.clock : this.clock;
       var cx = W * 0.5, cy = H * 0.48;
+      var ringX = W * 0.5, ringY = H * 0.43, ringR = Math.min(W, H) * 0.19;
+      var ringStep = L.count > 2000 ? 6 : 3;                // 细网格和稀疏网格拼出的圆环点数相近
+      if (style === 'glyph' && !L.retryGlyph) L.retryGlyph = buildRetryGlyph(Math.ceil(L.count / ringStep));
+      var freezeDim = lerp(1, 0.34, smoothstep(0, 1, fall));
       var floorFade = 1 - smoothstep(0.02, 0.2, progress);   // 地面整体淡出
 
       for (var i = 0; i < L.count; i++) {
@@ -1320,21 +1522,79 @@
         var py = lerp(L.floorY[i], y, rise);
         px += (px - cx) * vanish * 0.08;                     // 淡出时略微向中心收拢并上飘
         py += (py - cy) * vanish * 0.08 - vanish * 6 * unit;
-        if (fall > 0) {                                      // 失败：像沙子一样加速下落，略微散开
-          py += fall * fall * H * (0.22 + seed * 0.5);
-          px += fall * (hash(i * 5.3 + 1.7) - 0.5) * W * 0.07;
-        }
-        if (py < -4 || py > H + 4) continue;
-
         var twinkle = floorFade * (0.5 + 0.5 * Math.sin(clock * 2.4 - depth * 7));
         var floorAlpha = 0.1 + depth * 0.5 + twinkle * 0.25;  // 近排更亮，带闪烁
         var gate = dim < 1 ? 1 : (shape > 0.08 ? 1 : 1 - lift);   // 暗处的点升空时淡掉
         var alpha = lerp(floorAlpha, lerp(0.7, 0.95, settle), rise) * gate * dim * (1 - vanish) * fade;
-        if (fall > 0) alpha *= 1 - smoothstep(seed * 0.3, 0.6 + seed * 0.4, fall);
-        if (alpha < 0.025) continue;
-
         var tint = rise * settle;                            // 落位后才染上图片的颜色
         var radius = (0.45 + depth * 0.65 + rise * 0.75) * (1 - vanish * 0.7) * unit;
+
+        if (style === 'floor') {                             // 落回地面：每个点错开一点时间，回到起点的位置和大小
+          var back = smoothstep(seed * 0.3, 0.7 + seed * 0.3, fall);
+          px = lerp(px, L.floorX[i], back);
+          py = lerp(py, L.floorY[i], back);
+          alpha = lerp(alpha, (0.16 + depth * 0.34) * fade, back);
+          radius = lerp(radius, (0.45 + depth * 0.65) * unit, back);
+          tint *= 1 - back;
+        } else if (style === 'freeze') {                     // 凝固：位置由减速的时钟决定，这里只压暗
+          alpha *= freezeDim;
+        } else if (style === 'glyph') {
+          if (i % ringStep === 0) {                          // 聚成圆环，右上方留一个缺口
+            var join = smoothstep(seed * 0.25, 0.75 + seed * 0.25, fall);
+            var offset = 2 * (i / ringStep);
+            px = lerp(px, ringX + L.retryGlyph[offset] * ringR, join);
+            py = lerp(py, ringY + L.retryGlyph[offset + 1] * ringR, join);
+            alpha = lerp(alpha, (0.60 + seed * 0.34) * fade, join);
+            radius = lerp(radius, (0.72 + seed * 0.50) * unit, join);
+            tint *= 1 - join;
+          } else {
+            alpha *= 1 - smoothstep(0, 0.45, fall);
+          }
+        } else if (style === 'horizon') {
+          if (i % ringStep === 0) {                          // 压成一条水平线，两端渐隐
+            var flat = smoothstep(seed * 0.25, 0.75 + seed * 0.25, fall);
+            var along = hash(i * 4.7 + 0.3);
+            px = lerp(px, W * (0.12 + along * 0.76), flat);
+            py = lerp(py, H * 0.45 + (hash(i * 8.3 + 1.1) - 0.5) * unit * 3, flat);
+            alpha = lerp(alpha, (0.35 + seed * 0.5) * Math.sqrt(Math.sin(along * Math.PI)) * fade, flat);
+            radius = lerp(radius, (0.5 + seed * 0.4) * unit, flat);
+            tint *= 1 - flat;
+          } else {
+            alpha *= 1 - smoothstep(0, 0.45, fall);
+          }
+        } else if (style === 'grid') {                       // 排回整齐的网格，像一块没有内容的点阵屏，四周渐暗
+          var align = smoothstep(seed * 0.3, 0.7 + seed * 0.3, fall);
+          var gx = (i % L.cols + 0.5) / L.cols, gy = (Math.floor(i / L.cols) + 0.5) / L.rows;
+          var edge = Math.min(1, Math.hypot(gx - 0.5, gy - 0.5) * 1.5);
+          px = lerp(px, gx * W, align);
+          py = lerp(py, gy * H, align);
+          alpha = lerp(alpha, (0.52 - edge * 0.36) * fade, align);
+          radius = lerp(radius, 0.7 * unit, align);
+          tint *= 1 - align;
+        } else if (style === 'frame') {
+          if (i % ringStep === 0) {                          // 聚到四个角上，围出一个空的取景框
+            var snap = smoothstep(seed * 0.25, 0.75 + seed * 0.25, fall);
+            var corner = Math.floor(hash(i * 2.3 + 0.7) * 4) % 4;
+            var arm = hash(i * 6.1 + 2.9) * Math.min(W, H) * 0.16;
+            var sideways = hash(i * 9.1 + 3.3) < 0.5;
+            var right = corner === 1 || corner === 2, low = corner >= 2;
+            var fx0 = W * (right ? 0.86 : 0.14), fy0 = H * (low ? 0.84 : 0.16);
+            var wobble = (hash(i * 3.7 + 5.1) - 0.5) * unit * 2.4;
+            px = lerp(px, fx0 + (sideways ? (right ? -arm : arm) : wobble), snap);
+            py = lerp(py, fy0 + (sideways ? wobble : (low ? -arm : arm)), snap);
+            alpha = lerp(alpha, (0.5 + seed * 0.4) * fade, snap);
+            radius = lerp(radius, (0.5 + seed * 0.45) * unit, snap);
+            tint *= 1 - snap;
+          } else {
+            alpha *= 1 - smoothstep(0, 0.45, fall);
+          }
+        } else if (fall > 0) {                               // classic：像沙子一样加速下落，略微散开
+          py += fall * fall * H * (0.22 + seed * 0.5);
+          px += fall * (hash(i * 5.3 + 1.7) - 0.5) * W * 0.07;
+          alpha *= 1 - smoothstep(seed * 0.3, 0.6 + seed * 0.4, fall);
+        }
+        if (py < -4 || py > H + 4) continue;
+        if (alpha < 0.025) continue;
         ctx.fillStyle = 'rgba(' +
           (lerp(base.r, L.red[i], tint) | 0) + ',' +
           (lerp(base.g, L.green[i], tint) | 0) + ',' +

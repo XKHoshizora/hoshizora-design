@@ -148,6 +148,14 @@
       <div class="swatches" id="swatches" role="group" aria-labelledby="lblColor"></div>
     </div>
     <div class="row">
+      <span class="label" id="lblFailStyle">失败样式</span>
+      <div class="chips" id="failStyles" role="group" aria-labelledby="lblFailStyle"></div>
+    </div>
+    <div class="row">
+      <span class="label" id="lblLang">卡片语言</span>
+      <div class="chips" id="langs" role="group" aria-labelledby="lblLang"></div>
+    </div>
+    <div class="row">
       <span class="label" id="lblLoop">演示循环</span>
       <button class="switch" id="loop" type="button" role="switch" aria-checked="true" aria-labelledby="lblLoop"><i></i></button>
       <span class="actions">
@@ -410,6 +418,7 @@ async function submit() {
   var taskStart = 0;
   var inTask = false;        // 当前是不是真实任务（区分演示动画的 onComplete）
   var lastScenario = null;
+  var queuedTask = null;     // 切换卡片语言时同步宿主演示的排队文案
   var retryHook = null;      // 失败后点"重新生成"时要执行的动作
   var timers = [];
 
@@ -420,7 +429,7 @@ async function submit() {
     while (logEl.children.length > 8) logEl.removeChild(logEl.firstChild);
   }
   function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
-  function clearTimers() { timers.forEach(clearTimeout); timers = []; }
+  function clearTimers() { timers.forEach(clearTimeout); timers = []; queuedTask = null; }
   function waitSeconds() {
     var input = $('waitSeconds');
     var seconds = input.valueAsNumber;
@@ -454,9 +463,13 @@ async function submit() {
     // 提交时没有 URL，但宿主有排队阶段和真实进度
     progress: function (n, photo) {
       var task = startTask();
-      task.setStage('排队中');
+      queuedTask = task;
+      task.setStage(cardLanguage.queued);
       logEvent('提交任务，阶段：排队中');
-      later(Math.min(2000, n * 200), function () { task.setStage('生成中'); });
+      later(Math.min(2000, n * 200), function () {
+        queuedTask = null;
+        task.setStage('');    // 进入生成阶段，使用卡片当前语言的 waiting 文案
+      });
       var step = 0;
       (function report() {
         step++;
@@ -607,6 +620,54 @@ async function submit() {
     });
     swatches.appendChild(b);
   });
+
+  var failStyles = $('failStyles');
+  [
+    { id: 'floor', label: '地面' }, { id: 'freeze', label: '凝固' }, { id: 'glyph', label: '符号' },
+    { id: 'horizon', label: '地平线' }, { id: 'grid', label: '网格' }, { id: 'frame', label: '取景框' },
+    { id: 'classic', label: '经典' }
+  ].forEach(function (s, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = s.label;
+    b.setAttribute('aria-pressed', String(i === 0));
+    b.addEventListener('click', function () {
+      Array.prototype.forEach.call(failStyles.children, function (c) { c.setAttribute('aria-pressed', 'false'); });
+      b.setAttribute('aria-pressed', 'true');
+      loader.setFailStyle(s.id);
+      if (loader.phase === 'failing' || loader.phase === 'failed') showPreviewOnTouch();
+    });
+    failStyles.appendChild(b);
+  });
+
+  // 卡片文案的语言。lang 写在卡片上，浏览器据此为汉字选中文或日文字形
+  var LANGS = [
+    { id: 'en', label: 'English', queued: 'Queued', labels: {
+      creating: 'Creating image', waiting: 'Generating', ready: 'Image ready',
+      failed: 'Generation failed', regenerate: 'Regenerate', again: 'Activate to generate again.' } },
+    { id: 'zh-CN', label: '中文', queued: '排队中', labels: {
+      creating: '正在生成图片', waiting: '生成中', ready: '图片已生成',
+      failed: '生成失败', regenerate: '重新生成', again: '按下可重新生成' } },
+    { id: 'ja', label: '日本語', queued: '順番待ち', labels: {
+      creating: '画像を作成中', waiting: '生成中', ready: '画像が完成しました',
+      failed: '生成に失敗しました', regenerate: '再生成', again: '押すと再生成します' } }
+  ];
+  var cardLanguage = LANGS[0];
+  var langs = $('langs');
+  LANGS.forEach(function (lang, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'chip'; b.textContent = lang.label; b.lang = lang.id;
+    b.setAttribute('aria-pressed', String(i === 0));
+    b.addEventListener('click', function () {
+      Array.prototype.forEach.call(langs.children, function (c) { c.setAttribute('aria-pressed', 'false'); });
+      b.setAttribute('aria-pressed', 'true');
+      cardLanguage = lang;
+      loader.root.lang = lang.id;
+      loader.setLabels(lang.labels);
+      if (queuedTask) queuedTask.setStage(lang.queued);
+    });
+    langs.appendChild(b);
+  });
+  loader.root.lang = cardLanguage.id;
 
   var loop = $('loop');
   loop.addEventListener('click', function () {

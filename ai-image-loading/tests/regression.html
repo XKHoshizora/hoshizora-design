@@ -219,6 +219,17 @@
       loader.start().resolve(green);
       await until(() => loader.state === 'holding');
       assert(centerColor(loader) === 0x00ff00 && loader.canvas.toDataURL().startsWith('data:image/png'), '上一张图片影响了新图的导出');
+      loader.setSource(url);
+      await until(() => loader.image);
+      loader.seek(1);
+      loader.fail();
+      await until(() => loader.state === 'failed');
+      const retry = loader.start();
+      loader._render();
+      assert(loader.canvas.toDataURL().startsWith('data:image/png'), '重试过渡把受限帧带进了等待画面');
+      retry.resolve(green);
+      await until(() => loader.state === 'holding');
+      assert(centerColor(loader) === 0x00ff00, '重试后无法读取新结果');
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -307,6 +318,296 @@
     loader.start().resolve(strip);
     assert(loader.pixels && loader.pixels.height <= 128 && loader.pixels.width >= 1, '为窄幅长图分配了超长的采样画布');
     assert(loader.pixels.data[1] === 255, '采样尺寸正确但颜色已丢失');
+  });
+
+  /** 画布按行统计亮像素：返回 { total, top, bottom }，top / bottom 以 55% 高度为界 */
+  function litRows(loader) {
+    const { width, height } = loader.canvas;
+    const data = pixels(loader);
+    const split = Math.floor(height * 0.55);
+    const lit = { total: 0, top: 0, bottom: 0 };
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (Math.max(data[i], data[i + 1], data[i + 2]) > 40) {
+          lit.total++;
+          if (y < split) lit.top++; else lit.bottom++;
+        }
+      }
+    }
+    return lit;
+  }
+
+  async function failWhileWaiting(loader) {
+    const task = loader.start();
+    await until(() => loader.progress >= 0.30);
+    task.fail('测试失败样式');
+    await until(() => loader.state === 'failed');
+    await new Promise(requestAnimationFrame);
+  }
+
+  await test('默认失败样式把点阵留在地面', {}, async loader => {
+    assert(loader.root.dataset.fail === 'floor', '默认失败样式不是 floor');
+    await failWhileWaiting(loader);
+    const lit = litRows(loader);
+    assert(lit.bottom > 50 && lit.top === 0, '失败页的点阵没有落回地面');
+    const first = pixels(loader);
+    await sleep(300);
+    const later = pixels(loader);
+    assert(first.every((v, i) => v === later[i]), '失败页不是静止画面');
+    const text = getComputedStyle(loader.root.querySelector('.ail-fail-text'));
+    assert(text.display === 'none', '新样式仍在画框里重复失败文案');
+  });
+
+  await test('凝固样式保留失败时的云团', { failStyle: 'freeze' }, async loader => {
+    await failWhileWaiting(loader);
+    assert(litRows(loader).top > 50, '失败页没有保留漂浮的点阵');
+  });
+
+  await test('符号样式把点阵聚成圆环', { failStyle: 'glyph' }, async loader => {
+    await failWhileWaiting(loader);
+    const { width, height } = loader.canvas;
+    const data = pixels(loader);
+    const cx = width / 2, cy = height * 0.43, r = Math.min(width, height) * 0.19;
+    let near = 0, far = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (Math.max(data[i], data[i + 1], data[i + 2]) <= 40) continue;
+        const d = Math.hypot(x - cx, y - cy);
+        if (d > r * 0.6 && d < r * 1.45) near++; else far++;   // 圆环本身，加上向内外张开的箭头
+      }
+    }
+    assert(near > 50 && far === 0, '点阵没有聚在圆环上');
+    assert(centerColor(loader) === 0, '圆环中心不是空的');
+  });
+
+  await test('窄卡和宽卡的重试箭头都连着圆弧，并保留开口', { failStyle: 'glyph' }, async loader => {
+    loader.start().fail();
+    await until(() => loader.state === 'failed');
+    for (const width of [220, 400]) {
+      loader.root.style.width = width + 'px';
+      await until(() => Math.abs(loader.width - width * Math.min(devicePixelRatio, 2)) <= 1);
+      const data = pixels(loader), w = loader.canvas.width, h = loader.canvas.height;
+      const r = Math.min(w, h) * 0.19, tip = Math.SQRT1_2;
+      function hasInk(x, y) {
+        const cx = Math.round(w / 2 + x * r), cy = Math.round(h * 0.43 + y * r);
+        const range = Math.max(1, Math.ceil(r * 0.05));
+        for (let dy = -range; dy <= range; dy++) {
+          for (let dx = -range; dx <= range; dx++) {
+            if (data[((cy + dy) * w + cx + dx) * 4] > 40) return true;
+          }
+        }
+        return false;
+      }
+      for (let i = 0; i <= 8; i++) {
+        const angle = -Math.PI / 4 - 0.05 * i;
+        assert(hasInk(Math.cos(angle), Math.sin(angle)), '圆弧到箭尖之间断开');
+        assert(hasInk(tip - 0.05 * i, -tip) && hasInk(tip, -tip - 0.05 * i), '箭头的一翼断开');
+      }
+      assert(!hasInk(Math.cos(-0.35), Math.sin(-0.35)), '开口闭合成了整圆');
+    }
+  });
+
+  await test('经典样式保持黑底和画框内的失败提示', { failStyle: 'classic' }, async loader => {
+    await failWhileWaiting(loader);
+    assert(litRows(loader).total === 0, '经典失败页应是空画面');
+    const text = getComputedStyle(loader.root.querySelector('.ail-fail-text'));
+    assert(text.display !== 'none', '经典样式丢失了失败文案');
+  });
+
+  await test('失败页上切换样式立刻重画', {}, async loader => {
+    await failWhileWaiting(loader);
+    loader.setFailStyle('classic');
+    assert(litRows(loader).total === 0 && loader.root.dataset.fail === 'classic', '切到经典样式后画面没有清空');
+    loader.setFailStyle('freeze');
+    assert(litRows(loader).top > 50, '切到凝固样式后没有画出云团');
+    loader.setFailStyle('不存在的样式');
+    assert(loader.root.dataset.fail === 'floor' && litRows(loader).bottom > 50, '未知样式没有回退到 floor');
+  });
+
+  await test('图片已显示后失败，各样式都留下点阵', { src: red }, async loader => {
+    for (const style of ['floor', 'freeze', 'glyph']) {
+      loader.setFailStyle(style);
+      loader.setSource(red);
+      loader.seek(1);
+      loader.fail('显示后失败');
+      await until(() => loader.state === 'failed');
+      await new Promise(requestAnimationFrame);
+      const lit = litRows(loader);
+      assert(lit.total > 50, style + ' 样式在图片显示后失败时是空画面');
+      const data = pixels(loader);
+      let redOnly = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 40 && data[i + 2] < 40) redOnly++;
+      assert(redOnly === 0, style + ' 样式的失败页残留了图片');
+    }
+  });
+
+  await test('地平线样式把点阵压成一条水平线', { failStyle: 'horizon' }, async loader => {
+    await failWhileWaiting(loader);
+    const { width, height } = loader.canvas;
+    const data = pixels(loader);
+    let inBand = 0, outside = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (Math.max(data[i], data[i + 1], data[i + 2]) <= 40) continue;
+        if (Math.abs(y - height * 0.45) < height * 0.05) inBand++; else outside++;
+      }
+    }
+    assert(inBand > 50 && outside === 0, '点阵没有收成一条水平线');
+  });
+
+  await test('网格样式铺满整个画框', { failStyle: 'grid' }, async loader => {
+    await failWhileWaiting(loader);
+    const lit = litRows(loader);
+    assert(lit.top > 50 && lit.bottom > 50, '网格没有铺满画框');
+  });
+
+  await test('取景框样式只在四角留点，中间留空', { failStyle: 'frame' }, async loader => {
+    await failWhileWaiting(loader);
+    const { width, height } = loader.canvas;
+    const data = pixels(loader);
+    let corners = 0, middle = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (Math.max(data[i], data[i + 1], data[i + 2]) <= 40) continue;
+        const inMiddle = x > width * 0.3 && x < width * 0.7 && y > height * 0.3 && y < height * 0.7;
+        if (inMiddle) middle++; else corners++;
+      }
+    }
+    assert(corners > 50 && middle === 0, '取景框的中间不是空的');
+  });
+
+  await test('显影后段失败时残余点阵淡出而不是消失', { src: red }, async loader => {
+    loader.seek(0.86);
+    const before = pixels(loader);
+    loader.fail('显影后段失败');
+    assert(loader.failOld, '没有识别出残余的点阵');
+    if (reduced) return;
+    loader._render();                                        // 同一刷新时刻画失败过渡的零时刻
+    const start = pixels(loader);
+    assert(before.every((v, i) => v === start[i]), '失败过渡的第一帧和失败前的画面不一致');
+  });
+
+  await test('运行中切换中文和日文文案', {}, async loader => {
+    const zh = { creating: '正在生成图片', waiting: '生成中', ready: '图片已生成', failed: '生成失败', regenerate: '重新生成', again: '按下可重新生成' };
+    const ja = { waiting: '生成中', ready: '画像が完成しました', failed: '生成に失敗しました', regenerate: '再生成', again: '押すと再生成します' };
+    loader.root.style.width = '220px';
+    loader.setLabels(zh);
+    loader.start();
+    assert(loader.titleEl.textContent === '生成中', '等待标题没有换成中文');
+    loader.fail('测试文案');
+    await until(() => loader.state === 'failed');
+    loader.opt.onRetry = () => {};
+    loader._updateAria();
+    assert(loader.root.getAttribute('aria-label').includes('生成失败'), '可访问名称没有换成中文');
+    loader.setLabels(ja);
+    assert(loader.failTitleEl.textContent === '生成に失敗しました', '失败标题没有换成日文');
+    assert(loader.statusEl.textContent === '生成に失敗しました', '播报文案没有跟着更换');
+    const retry = loader.root.querySelector('.ail-retry');
+    const frame = loader.root.querySelector('.ail-frame').getBoundingClientRect();
+    const box = retry.getBoundingClientRect();
+    assert(retry.textContent === '再生成' && box.height < 34, '重新生成按钮的日文折行了');
+    assert(box.left >= frame.left && box.right <= frame.right, '重新生成按钮超出了画框');
+    const title = loader.root.querySelector('.ail-title').getBoundingClientRect();
+    assert(loader.failTitleEl.getBoundingClientRect().right <= title.right + 1, '日文失败标题越过了计时区域');
+  });
+
+  await test('失败后重试，等待画面完整恢复', {}, async loader => {
+    await failWhileWaiting(loader);
+    const task = loader.start();
+    await until(() => loader.progress >= 0.30);
+    await sleep(350);
+    assert(loader._ghost() === 1 && litRows(loader).top > 50, '重试后没有回到漂浮的等待点阵');
+    task.resolve(green);
+    await until(() => loader.state === 'holding');
+    assert(centerColor(loader) === 0x00ff00, '重试后的结果没有正常显示');
+  });
+
+  await test('重试立即交付透明图，回调和最终画布都没有旧粒子', { failStyle: 'grid', reveal: 0 }, async loader => {
+    loader.start().fail();
+    await until(() => loader.state === 'failed');
+    await new Promise(requestAnimationFrame);
+    assert(litRows(loader).total > 50, '初始失败页没有可见网格');
+    const hasColor = () => pixels(loader).some((value, i) => i % 4 !== 3 && value !== 0);
+    let callbackHasColor;
+    loader.opt.onComplete = () => { callbackHasColor = hasColor(); };
+    loader.start().resolve(colorImage('transparent'));
+    await until(() => callbackHasColor !== undefined);
+    await sleep(350);
+    assert(!callbackHasColor && !hasColor(), '透明结果里混入旧网格');
+  });
+
+  await test('从彩色凝固画面重试时保留原有粒子颜色', { src: red, failStyle: 'freeze' }, async loader => {
+    loader.seek(0.62);
+    loader.fail();
+    await until(() => loader.state === 'failed');
+    await new Promise(requestAnimationFrame);
+    function redPixels() {
+      const data = pixels(loader);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > data[i + 1] + 18) count++;
+      return count;
+    }
+    const before = redPixels();
+    assert(before > 50, '初始失败页没有彩色点阵');
+    loader.start();
+    loader._render();
+    assert(reduced ? redPixels() === 0 : redPixels() > before / 2, '重试首帧丢色或减少动效时残留旧图');
+  });
+
+  await test('重新生成的淡出被失败打断时沿用可见帧', { src: red, reset: 1 }, loader => {
+    loader.seek(0.50, { clock: 1 });
+    loader.play();
+    if (reduced) { assert(loader.state === 'holding', '减少动效时仍在淡出'); return; }
+    loader._render();
+    const before = pixels(loader);
+    assert(litRows(loader).total > 50, '重置开始时缺少可见点阵');
+    loader.fail();
+    loader._render();
+    const pixelsAfter = pixels(loader);
+    assert(before.every((v, i) => v === pixelsAfter[i]), '失败过渡闪烁');
+  });
+
+  await test('无标题栏的只读失败卡片保留可见文案', { showHeader: false, showPill: false }, async loader => {
+    loader.start().fail();
+    await until(() => loader.state === 'failed');
+    for (const style of ['floor', 'freeze', 'glyph', 'horizon', 'grid', 'frame', 'classic']) {
+      loader.setFailStyle(style);
+      assert(loader.root.getAttribute('role') === 'group', '只读失败页出现了交互入口');
+      assert(loader.failTextEl.textContent === loader.opt.labels.failed && loader.failTextEl.getBoundingClientRect().height > 0, style + ' 缺少可见的失败提示');
+    }
+  });
+
+  await test('扁宽画框能完整显示重试按钮', { onRetry() {}, style: { '--ail-aspect': '8 / 1' } }, async loader => {
+    loader.start().fail();
+    await until(() => loader.state === 'failed');
+    for (const style of ['glyph', 'horizon']) {
+      loader.setFailStyle(style);
+      const frame = loader.canvas.getBoundingClientRect();
+      const box = loader.root.querySelector('.ail-retry').getBoundingClientRect();
+      assert(box.height >= 28 && box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1, style + ' 的重试按钮被画框裁掉');
+    }
+  });
+
+  await test('切换卡片语言后，播报继承正确语言且只更新变化的消息', {}, async loader => {
+    loader.root.lang = 'ja';
+    loader.setLabels({ failed: '失敗' });
+    loader.start().fail();
+    await until(() => loader.state === 'failed');
+    assert(loader.statusEl.lang === 'ja' && loader.statusEl.textContent === '失敗', '兄弟节点的播报语言错误');
+    const observer = new MutationObserver(() => {});
+    observer.observe(loader.statusEl, { childList: true });
+    try {
+      loader.setLabels({ again: 'もう一度' });
+      assert(observer.takeRecords().length === 0, '无关文案变更重复写入播报');
+      loader.setLabels({ failed: '' });
+      loader.root.removeAttribute('lang');
+      loader.setLabels({ failed: '生成失败' });
+      assert(!loader.statusEl.hasAttribute('lang') && loader.statusEl.textContent === '生成失败', '清空后无法恢复本地化播报');
+    } finally { observer.disconnect(); }
   });
 
   document.documentElement.dataset.result = failures ? 'failed' : 'passed';
