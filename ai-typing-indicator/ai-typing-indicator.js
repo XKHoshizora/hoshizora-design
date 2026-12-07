@@ -42,10 +42,11 @@
 
   /* ───────── 文案 → 图标 ───────── */
   var ICON_RULES = [
-    [/search|brows|look|find|web|query|搜索|检索|查找/i, 'search'],
-    [/read|source|scan|review|analy|doc|file|阅读|读取|分析/i, 'read'],
-    [/code|run|build|compil|debug|test|execut|运行|编译|执行|测试/i, 'code'],
-    [/writ|draft|typ|compos|answer|reply|respond|撰写|起草|回复/i, 'write']
+    // 英文关键词只在词首匹配，避免 latest 命中 test、profile 命中 file
+    [/\b(?:search|brows|look|find|web|query)|搜索|检索|查找/i, 'search'],
+    [/\b(?:read|source|scan|review|analy|doc|file)|阅读|读取|分析/i, 'read'],
+    [/\b(?:code|run|build|compil|debug|test|execut)|运行|编译|执行|测试/i, 'code'],
+    [/\b(?:writ|draft|typ|compos|answer|reply|respond)|撰写|起草|回复/i, 'write']
   ];
   function iconFor(label) {
     for (var i = 0; i < ICON_RULES.length; i++) {
@@ -217,6 +218,7 @@
     '}',
     '',
     '/* Wave：字母一个接一个抬起 */',
+    '.ati-word { display: inline-block; max-inline-size: 100%; }',
     '.ati-letter { display: inline-block; white-space: pre; color: var(--ati-bright); animation: ati-letter 1.6s cubic-bezier(0.45, 0, 0.55, 1) infinite; }',
     '@keyframes ati-letter {',
     '  0%, 48%, 100% { transform: translateY(0); opacity: 0.72; }',
@@ -311,23 +313,33 @@
     // 旧环境保留完整的复合字符。ASCII 仍可逐字起伏。
     if (!graphemes && /[^\x20-\x7e]/.test(text)) { parent.textContent = text; return; }
     var parts = graphemes ? graphemes.segment(text) : text;
-    var doc = parent.ownerDocument, offset = 0, index = 0;
+    var doc = parent.ownerDocument, offset = 0, index = 0, word = null;
     for (var part of parts) {
       if (index === WAVE_LIMIT) break;
       var ch = graphemes ? part.segment : part;
       if (/^\s+$/.test(ch)) {
         parent.appendChild(doc.createTextNode(ch));
+        word = null;
       } else {
+        // 一个词的字母包在一起，换行落在词与词之间；比容器还宽的词仍可在内部折行
+        if (!word) {
+          word = doc.createElement('span');
+          word.className = 'ati-word';
+          parent.appendChild(word);
+        }
         var letter = doc.createElement('span');
         letter.className = 'ati-letter';
         letter.style.animationDelay = (index * 55) + 'ms';
         letter.textContent = ch;
-        parent.appendChild(letter);
+        word.appendChild(letter);
       }
       offset += ch.length;
       index++;
     }
-    if (offset < text.length) parent.appendChild(doc.createTextNode(text.slice(offset)));
+    var rest = text.slice(offset);
+    var tail = word && /^\S+/.exec(rest);                    // 波次在词中间截止：这个词剩下的部分留在同一个词里
+    if (tail) { word.appendChild(doc.createTextNode(tail[0])); rest = rest.slice(tail[0].length); }
+    if (rest) parent.appendChild(doc.createTextNode(rest));
   }
 
   function elapsedText(seconds) {
@@ -585,13 +597,24 @@
   AiTypingIndicator.prototype._renderElapsed = function () {
     var ms = Math.max(0, Date.now() - this._startedAt), seconds = Math.floor(ms / 1000);
     if (seconds >= 1) {
-      if (!this._elapsedEl) {
-        this._elapsedEl = this._doc.createElement('span');
-        this._elapsedEl.className = 'ati-elapsed';
-        this._main.appendChild(this._elapsedEl);
+      var value = elapsedText(seconds), timer = this._elapsedEl, created = !timer;
+      if (timer && timer.textContent === value) return ms;
+      // 计时出现或变宽会挪动居中的整行：用位移衔接，和切换文案时一致
+      var move = (created || timer.textContent.length !== value.length) && this._active &&
+        this.el.isConnected && this.el.animate && !(this._motion && this._motion.matches);
+      var row = this._row, oldLeft;
+      if (move) oldLeft = row.getBoundingClientRect().left;
+      if (created) {
+        timer = this._elapsedEl = this._doc.createElement('span');
+        timer.className = 'ati-elapsed';
+        this._main.appendChild(timer);
       }
-      var value = elapsedText(seconds);
-      if (this._elapsedEl.textContent !== value) this._elapsedEl.textContent = value;
+      timer.textContent = value;
+      if (move) {
+        cancelMotion(row);
+        slide(row, oldLeft - row.getBoundingClientRect().left);
+        if (created) play(timer, [{ opacity: 0 }, { opacity: 1 }]);
+      }
     }
     return ms;
   };
