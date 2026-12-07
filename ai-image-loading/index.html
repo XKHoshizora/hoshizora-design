@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 图片生成 · 等待动画</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #fafafa; --fg: #0a0a0b; --muted: rgba(10,10,11,.5); --line: rgba(10,10,11,.09);
+    --panel: #fff; --ctl: rgba(10,10,11,.06); --accent: #0a0a0b; --accent-fg: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0a0a0b; --fg: #fff; --muted: rgba(255,255,255,.45); --line: rgba(255,255,255,.09);
+      --panel: #131315; --ctl: rgba(255,255,255,.08); --accent: #fff; --accent-fg: #0a0a0b;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0; display: grid; place-items: center; padding: 40px 20px;
+    background: var(--bg); color: var(--fg);
+    font: 400 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .page { display: flex; flex-direction: column; align-items: center; gap: 22px; width: 100%; max-width: 400px; }
+  .stage { display: flex; justify-content: center; width: 100%; border-radius: 24px; transition: outline-color .15s; }
+  .page.drag .stage { outline: 2px dashed var(--muted); outline-offset: 8px; }
+
+  .panel {
+    display: flex; flex-direction: column; gap: 12px; width: 100%; padding: 16px;
+    border-radius: 18px; background: var(--panel); box-shadow: 0 0 0 1px var(--line);
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 32px; }
+  .actions { display: flex; gap: 10px; margin-left: auto; }
+  .label { flex: none; width: 62px; color: var(--muted); font-size: 13px; }
+  .grow { flex: 1; }
+
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .thumb {
+    width: 48px; height: 32px; padding: 0; overflow: hidden; border: 0; border-radius: 8px;
+    background: #000; box-shadow: 0 0 0 1px var(--line); opacity: .65; transition: opacity .15s, box-shadow .15s;
+  }
+  .thumb canvas { display: block; width: 100%; height: 100%; }
+  .thumb:hover { opacity: 1; }
+  .thumb[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--fg); }
+  .ghost, .primary { flex: none; height: 32px; padding: 0 14px; border: 0; border-radius: 999px; font-size: 13px; font-weight: 500; }
+  .ghost { background: var(--ctl); }
+  .ghost:hover { background: var(--line); }
+  .primary { background: var(--accent); color: var(--accent-fg); }
+  .primary:hover { opacity: .88; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+
+  input[type="range"] { flex: 1; min-width: 0; margin: 0; accent-color: var(--fg); }
+  output { flex: none; width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  .swatches { display: flex; gap: 10px; }
+  .swatch { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; box-shadow: 0 0 0 1px var(--line); transition: box-shadow .15s; }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--fg); }
+
+  .switch { position: relative; flex: none; width: 40px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: var(--ctl); transition: background .2s; }
+  .switch i { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s; }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"] i { transform: translateX(16px); background: var(--accent-fg); }
+
+  .hint { margin: 0; color: var(--muted); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<main class="page" id="page">
+  <div class="stage" id="stage"></div>
+
+  <div class="panel">
+    <div class="row">
+      <span class="label" id="lblPhoto">图片</span>
+      <div class="thumbs" id="thumbs" role="group" aria-labelledby="lblPhoto"></div>
+      <button class="ghost" id="upload" type="button">上传</button>
+      <input type="file" id="file" accept="image/*" hidden>
+    </div>
+    <div class="row">
+      <label class="label" for="duration">生成时长</label>
+      <input type="range" id="duration" min="3" max="30" step="1" value="10">
+      <output id="durationOut" for="duration">10s</output>
+    </div>
+    <div class="row">
+      <span class="label" id="lblColor">点的颜色</span>
+      <div class="swatches" id="swatches" role="group" aria-labelledby="lblColor"></div>
+    </div>
+    <div class="row">
+      <span class="label" id="lblLoop">循环</span>
+      <button class="switch" id="loop" type="button" role="switch" aria-checked="true" aria-labelledby="lblLoop"><i></i></button>
+      <span class="actions">
+        <button class="ghost" id="fail" type="button">模拟失败</button>
+        <button class="primary" id="generate" type="button">重新生成</button>
+      </span>
+    </div>
+  </div>
+
+  <p class="hint">也可以把图片直接拖到页面上</p>
+</main>
+
+<script src="ai-image-loader.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var TAU = Math.PI * 2;
+
+  /* ───────── 示例图：全部用 Canvas 现画，不依赖任何外部图片 ───────── */
+
+  function prng(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      var t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  function rgba(hex, a) {
+    var n = parseInt(hex.slice(1), 16);
+    return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')';
+  }
+
+  // 血橙静物
+  function paintOranges(ctx, w, h) {
+    var rnd = prng(7), g;
+    g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#4a74bd'); g.addColorStop(0.5, '#2f5296'); g.addColorStop(1, '#172c58');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    g = ctx.createRadialGradient(w * 0.42, h * 0.5, 0, w * 0.42, h * 0.5, w * 0.75);
+    g.addColorStop(0, 'rgba(150,185,240,.38)'); g.addColorStop(1, 'rgba(150,185,240,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+
+    function disc(r) { ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); }
+    function shadow(x, y, rx, ry) {
+      ctx.save(); ctx.translate(x, y); ctx.scale(1, ry / rx);
+      g = ctx.createRadialGradient(0, 0, rx * 0.15, 0, 0, rx);
+      g.addColorStop(0, 'rgba(3,8,28,.8)'); g.addColorStop(1, 'rgba(3,8,28,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+    function whole(x, y, r) {
+      shadow(x + r * 0.3, y + r * 0.86, r * 1.5, r * 0.5);
+      g = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, r * 0.04, x, y, r);
+      g.addColorStop(0, '#ffe6b8'); g.addColorStop(0.16, '#ffb65c'); g.addColorStop(0.5, '#f26d1c');
+      g.addColorStop(0.82, '#bd400b'); g.addColorStop(1, '#6f2006');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
+      for (var i = 0; i < r * 7; i++) {                      // 果皮上的小孔
+        var a = rnd() * TAU, d = Math.sqrt(rnd()) * r;
+        ctx.fillStyle = rnd() > 0.45 ? 'rgba(110,36,0,.2)' : 'rgba(255,226,180,.16)';
+        ctx.beginPath(); ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, 0.5 + rnd() * 1.3, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+    function cut(x, y, r, rot) {
+      shadow(x + r * 0.25, y + r * 0.8, r * 1.45, r * 0.45);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+      ctx.fillStyle = '#f08a24'; disc(r);                   // 果皮
+      ctx.fillStyle = '#ffe9cb'; disc(r * 0.93);             // 白瓤
+      g = ctx.createRadialGradient(0, 0, r * 0.05, 0, 0, r * 0.87);
+      g.addColorStop(0, '#e23a48'); g.addColorStop(0.6, '#b81a2c'); g.addColorStop(1, '#7c0d1c');
+      ctx.fillStyle = g; disc(r * 0.87);                     // 果肉
+      ctx.strokeStyle = 'rgba(255,228,205,.6)'; ctx.lineWidth = r * 0.035; ctx.lineCap = 'round';
+      for (var i = 0; i < 10; i++) {                         // 瓣膜
+        var a = i / 10 * TAU + 0.2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * r * 0.09, Math.sin(a) * r * 0.09);
+        ctx.lineTo(Math.cos(a) * r * 0.85, Math.sin(a) * r * 0.85);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#ffd9b8'; disc(r * 0.075);
+      ctx.restore();
+    }
+
+    whole(w * 0.17, h * 0.3, h * 0.25);
+    whole(w * 0.58, h * 0.16, h * 0.2);
+    whole(w * 0.87, h * 0.34, h * 0.24);
+    cut(w * 0.42, h * 0.66, h * 0.27, -0.25);
+    cut(w * 0.8, h * 0.78, h * 0.2, 0.5);
+    for (var i = 0; i < 40; i++) {                           // 桌面上的碎屑
+      ctx.fillStyle = 'rgba(190,30,40,' + (0.25 + rnd() * 0.5) + ')';
+      ctx.beginPath(); ctx.arc(w * (0.04 + rnd() * 0.5), h * (0.74 + rnd() * 0.24), 1 + rnd() * 3.5, 0, TAU); ctx.fill();
+    }
+  }
+
+  // 日落沙丘
+  function paintDunes(ctx, w, h) {
+    var rnd = prng(21), g, i;
+    g = ctx.createLinearGradient(0, 0, 0, h * 0.72);
+    g.addColorStop(0, '#120a33'); g.addColorStop(0.35, '#4b1d5e'); g.addColorStop(0.62, '#c2453f');
+    g.addColorStop(0.82, '#ff9a4a'); g.addColorStop(1, '#ffe08a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    for (i = 0; i < 90; i++) {                               // 星星
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.2 + rnd() * 0.6) + ')';
+      ctx.fillRect(rnd() * w, rnd() * h * 0.35, 1.5, 1.5);
+    }
+    var sx = w * 0.63, sy = h * 0.6;                         // 太阳
+    g = ctx.createRadialGradient(sx, sy, 0, sx, sy, h * 0.55);
+    g.addColorStop(0, 'rgba(255,250,220,1)'); g.addColorStop(0.08, 'rgba(255,225,150,.95)');
+    g.addColorStop(0.3, 'rgba(255,150,70,.35)'); g.addColorStop(1, 'rgba(255,120,60,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    var layers = [                                           // 由远到近的沙丘
+      { base: 0.60, amp: 0.05, color: '#c25c3c', freq: 2.2, phase: 0.3 },
+      { base: 0.68, amp: 0.06, color: '#93382a', freq: 1.7, phase: 1.9 },
+      { base: 0.78, amp: 0.07, color: '#5c1e20', freq: 1.3, phase: 4.1 },
+      { base: 0.90, amp: 0.08, color: '#2c0e15', freq: 1.0, phase: 2.6 }
+    ];
+    layers.forEach(function (L) {
+      ctx.beginPath(); ctx.moveTo(0, h);
+      for (var x = 0; x <= w; x += 4) {
+        var t = x / w;
+        var y = h * (L.base + L.amp * (
+          Math.sin(t * TAU * L.freq + L.phase) * 0.6 +
+          Math.sin(t * TAU * L.freq * 2.3 + L.phase * 1.7) * 0.3 +
+          Math.sin(t * TAU * L.freq * 5.1 + L.phase) * 0.1));
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(w, h); ctx.closePath();
+      g = ctx.createLinearGradient(0, h * (L.base - L.amp), 0, h * (L.base + 0.2));
+      g.addColorStop(0, L.color); g.addColorStop(1, '#12060c');
+      ctx.fillStyle = g; ctx.fill();
+    });
+  }
+
+  // 霓虹光斑
+  function paintBokeh(ctx, w, h) {
+    var rnd = prng(5), g;
+    g = ctx.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, '#05060f'); g.addColorStop(0.5, '#0b1030'); g.addColorStop(1, '#1a0b2e');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'lighter';
+    var palette = ['#35d0ff', '#ff4fa3', '#ffb347', '#8b5cf6', '#3ef0b0', '#ff6b6b'];
+    for (var i = 0; i < 80; i++) {
+      var x = rnd() * w, y = h * (0.1 + rnd() * 0.8), r = 16 + rnd() * 72;
+      var c = palette[(rnd() * palette.length) | 0], a = 0.1 + rnd() * 0.3;
+      g = ctx.createRadialGradient(x, y, r * 0.55, x, y, r);
+      g.addColorStop(0, rgba(c, a)); g.addColorStop(0.8, rgba(c, a * 0.9)); g.addColorStop(1, rgba(c, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // 雪山湖泊
+  function paintLake(ctx, w, h) {
+    var rnd = prng(11), g;
+    var horizon = h * 0.6;
+    g = ctx.createLinearGradient(0, 0, 0, horizon);
+    g.addColorStop(0, '#2f6fd6'); g.addColorStop(0.6, '#8cc4f5'); g.addColorStop(1, '#f6e7d2');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    function ridge(amp, color, snow, seed) {
+      var r2 = prng(seed), pts = [], x = -20;
+      while (x < w + 20) { pts.push([x, horizon - amp * (0.35 + r2() * 0.65)]); x += 40 + r2() * 90; }
+      ctx.beginPath(); ctx.moveTo(-20, horizon);
+      pts.forEach(function (p) { ctx.lineTo(p[0], p[1]); });
+      ctx.lineTo(w + 20, horizon); ctx.closePath();
+      ctx.fillStyle = color; ctx.fill();
+      if (!snow) return;
+      pts.forEach(function (p) {                             // 雪顶
+        if (p[1] > horizon - amp * 0.6) return;
+        ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+        ctx.lineTo(p[0] - 16, p[1] + 26); ctx.lineTo(p[0] - 4, p[1] + 18);
+        ctx.lineTo(p[0] + 6, p[1] + 30); ctx.lineTo(p[0] + 18, p[1] + 24);
+        ctx.closePath(); ctx.fillStyle = snow; ctx.fill();
+      });
+    }
+    ridge(h * 0.42, '#6f86b8', null, 3);
+    ridge(h * 0.32, '#4a6296', '#f4f8ff', 8);
+    ridge(h * 0.2, '#2c3f6b', '#eaf2ff', 15);
+    ctx.fillStyle = '#16263f'; ctx.fillRect(0, horizon - 12, w, 12);   // 远处的树林
+    // 湖面：把上半部分翻转过来当倒影
+    g = ctx.createLinearGradient(0, horizon, 0, h);
+    g.addColorStop(0, '#f0dcc0'); g.addColorStop(0.3, '#6fa3d8'); g.addColorStop(1, '#1d3a6b');
+    ctx.fillStyle = g; ctx.fillRect(0, horizon, w, h - horizon);
+    ctx.save(); ctx.translate(0, horizon * 2); ctx.scale(1, -1);
+    ctx.globalAlpha = 0.5; ctx.drawImage(ctx.canvas, 0, 0, w, horizon, 0, 0, w, horizon);
+    ctx.restore();
+    g = ctx.createLinearGradient(0, horizon, 0, h);          // 倒影越往近处越淡
+    g.addColorStop(0, 'rgba(240,220,192,0)'); g.addColorStop(0.35, 'rgba(111,163,216,.55)'); g.addColorStop(1, 'rgba(29,58,107,.92)');
+    ctx.fillStyle = g; ctx.fillRect(0, horizon, w, h - horizon);
+    for (var i = 0; i < 60; i++) {                           // 水波
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.05 + rnd() * 0.12) + ')';
+      ctx.fillRect(rnd() * w, horizon + 6 + rnd() * (h - horizon - 10), 30 + rnd() * 120, 1.5);
+    }
+  }
+
+  var SAMPLES = [
+    { name: '血橙静物', paint: paintOranges },
+    { name: '日落沙丘', paint: paintDunes },
+    { name: '霓虹光斑', paint: paintBokeh },
+    { name: '雪山湖泊', paint: paintLake }
+  ];
+  var COLORS = [
+    { name: '白', value: '#ffffff' }, { name: '紫', value: '#a78bfa' }, { name: '蓝', value: '#3b82f6' },
+    { name: '玫红', value: '#fb7185' }, { name: '橙', value: '#ff4500' }
+  ];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var cache = {};
+  function sampleCanvas(i) {
+    if (!cache[i]) {
+      var c = document.createElement('canvas');
+      c.width = 900; c.height = 600;
+      SAMPLES[i].paint(c.getContext('2d'), 900, 600);
+      cache[i] = c;
+    }
+    return cache[i];
+  }
+
+  var loader = new AiImageLoader($('stage'), {
+    src: sampleCanvas(0), alt: SAMPLES[0].name, duration: 10, loop: true, color: '#ffffff'
+  });
+  window.loader = loader;   // 方便在控制台里试 loader.seek(0.4)
+
+  /* ───────── 控制项 ───────── */
+
+  var thumbs = $('thumbs');
+  function markThumb(i) {
+    Array.prototype.forEach.call(thumbs.children, function (b, k) { b.setAttribute('aria-pressed', String(k === i)); });
+  }
+  SAMPLES.forEach(function (sample, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'thumb'; b.title = sample.name; b.setAttribute('aria-label', sample.name);
+    var t = document.createElement('canvas');
+    t.width = 156; t.height = 105;
+    t.getContext('2d').drawImage(sampleCanvas(i), 0, 0, t.width, t.height);
+    b.appendChild(t);
+    b.addEventListener('click', function () {
+      markThumb(i);
+      loader.setSource(sampleCanvas(i), sample.name);
+    });
+    thumbs.appendChild(b);
+  });
+  markThumb(0);
+
+  var objectUrl = null;
+  function useFile(file) {
+    if (!file || !/^image\//.test(file.type)) return;
+    markThumb(-1);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);   // 上一张已经不用了，释放掉
+    objectUrl = URL.createObjectURL(file);
+    loader.setSource(objectUrl, file.name.replace(/\.[^.]+$/, ''));
+  }
+  $('upload').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function (e) { useFile(e.target.files[0]); e.target.value = ''; });
+
+  var page = $('page');
+  window.addEventListener('dragover', function (e) { e.preventDefault(); page.classList.add('drag'); });
+  window.addEventListener('dragleave', function (e) { if (!e.relatedTarget) page.classList.remove('drag'); });
+  window.addEventListener('drop', function (e) {
+    e.preventDefault(); page.classList.remove('drag');
+    if (e.dataTransfer && e.dataTransfer.files.length) useFile(e.dataTransfer.files[0]);
+  });
+
+  var duration = $('duration'), durationOut = $('durationOut');
+  duration.addEventListener('input', function () {
+    durationOut.textContent = duration.value + 's';
+    loader.setDuration(Number(duration.value));
+  });
+
+  var swatches = $('swatches');
+  COLORS.forEach(function (color, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'swatch'; b.title = color.name; b.setAttribute('aria-label', color.name);
+    b.style.background = color.value;
+    b.setAttribute('aria-pressed', String(i === 0));
+    b.addEventListener('click', function () {
+      Array.prototype.forEach.call(swatches.children, function (s) { s.setAttribute('aria-pressed', 'false'); });
+      b.setAttribute('aria-pressed', 'true');
+      loader.setColor(color.value);
+    });
+    swatches.appendChild(b);
+  });
+
+  var loop = $('loop');
+  loop.addEventListener('click', function () {
+    var on = loop.getAttribute('aria-checked') !== 'true';
+    loop.setAttribute('aria-checked', String(on));
+    loader.setLoop(on);
+  });
+
+  $('fail').addEventListener('click', function () { loader.fail('模拟的失败'); });
+  $('generate').addEventListener('click', function () { loader.play(); });
+})();
+</script>
+</body>
+</html>
