@@ -82,6 +82,7 @@
     .ams-row[aria-checked=true] .ams-name {font-weight:500}
     .ams-small {font-size:12px; line-height:16px; color:var(--ams-dim)}
     .ams .ams-check,.ams .ams-icon {width:16px; height:16px}
+    .ams img.ams-icon {display:block; flex:none; object-fit:contain}
     .ams-row:not([aria-checked=true]) .ams-check {visibility:hidden}
     .ams-dot {width:16px; height:16px; flex:none; border-radius:50%; border:1px solid color-mix(in oklab,var(--ams-ink) 20%,transparent)}
     .ams-row[aria-checked=true] .ams-dot {border:5px solid var(--ams-blue)}
@@ -90,8 +91,9 @@
     .ams .ams-multi {width:320px}
     .ams-grid {display:grid; grid-template-columns:40px minmax(0,1fr); gap:4px}
     .ams-rail {contain:size; max-height:none; gap:2px; border-radius:6px; padding:4px; background:color-mix(in oklab,var(--ams-ink) var(--ams-checked),transparent)}
+    .ams-rail:empty {visibility:hidden}
     .ams .ams-tab {width:32px; height:32px; border-radius:6px; color:var(--ams-dim)}
-    .ams .ams-tab svg {width:18px; height:18px; color:inherit}
+    .ams .ams-tab .ams-icon {width:18px; height:18px; color:inherit}
     .ams .ams-tab:hover {color:var(--ams-ink)}
     .ams .ams-tab[aria-selected=true] {background:var(--ams-tab); color:var(--ams-ink); box-shadow:var(--ams-lift)}
     .ams .ams-tab:focus-visible {box-shadow:0 0 0 2px var(--ams-blue)}
@@ -100,10 +102,10 @@
     .ams-framed .ams-pane {background:var(--ams-pane); border-radius:6px; padding:4px; box-shadow:var(--ams-lift)}
     .ams-pane .ams-list {height:164px}
     .ams-head {display:flex; align-items:center; height:32px; gap:8px; padding:0 8px; font-weight:500}
-    .ams-search {display:flex; align-items:center; margin-left:auto; gap:6px; min-width:0; cursor:text}
-    .ams .ams-search input {font:inherit; width:96px; text-align:right; transition:width .15s var(--ams-ease)}
+    .ams-head>.ams-cut {flex:1 1 0}
+    label.ams-search {display:flex; align-items:center; margin-left:auto; gap:6px; min-width:0; cursor:text}
+    .ams .ams-search input {font:inherit; width:144px; text-align:left}
     .ams .ams-search input::placeholder {color:var(--ams-dim); opacity:1}
-    .ams .ams-search input:focus {width:144px; text-align:left}
     .ams-note {padding:6px 8px 4px; line-height:19.5px}
     .ams-levels {gap:0}
     .ams-levels .ams-text {flex-direction:row; align-items:center; gap:6px}
@@ -133,13 +135,66 @@
     .ams-track input::-webkit-slider-thumb {-webkit-appearance:none; width:24px; height:32px}
     .ams-track input::-moz-range-thumb {width:24px; height:32px; border:none}
     .ams-track:active * {transition:none}
+    /* Bottom sheets share the same rows, search and keyboard handlers as popovers. */
+    :root:has(dialog.ams-sheet:modal) {overflow:hidden}
+    .ams .ams-popup.ams-sheet {
+      width:100%; max-width:none; max-height:calc(var(--screen,100dvh) - 12px);
+      border-radius:20px 20px 0 0; padding:6px 12px max(12px,env(safe-area-inset-bottom));
+      overflow-y:auto; overscroll-behavior:contain; color:var(--ams-ink);
+      transition:translate .24s var(--ams-ease),display .16s allow-discrete,overlay .16s allow-discrete;
+    }
+    .ams .ams-sheet[open] {display:flex; flex-direction:column}
+    .ams .ams-sheet::backdrop {
+      background:rgb(0 0 0 / .42); touch-action:none;
+      transition:opacity .16s ease,display .16s allow-discrete,overlay .16s allow-discrete;
+    }
+    .ams .ams-sheet.ams-side::backdrop {background:rgb(0 0 0 / .28)}
+    .ams .ams-sheet[data-exiting] {opacity:1; translate:0 100%; scale:1}
+    .ams .ams-sheet[data-exiting]::backdrop {opacity:0}
+    @starting-style {
+      .ams .ams-popup.ams-sheet[open] {scale:1; translate:0 100%; opacity:1}
+      .ams .ams-sheet[open]::backdrop {opacity:0}
+    }
+    .ams-sheet-header {display:flex; flex:none; align-items:center; min-height:48px; padding-left:6px; font-size:16px; font-weight:600}
+    .ams-sheet-provider {margin-left:10px; font-size:14px; font-weight:400; color:var(--ams-dim)}
+    .ams .ams-close {width:44px; height:44px; border-radius:50%; margin-left:auto}
+    .ams .ams-close svg {width:20px; height:20px; color:var(--ams-ink)}
+    .ams .ams-close:active {background:var(--ams-soft)}
+    .ams-sheet .ams-grid,.ams-sheet .ams-pane {display:flex; flex-direction:column; gap:8px; min-height:0}
+    .ams-sheet .ams-rail {
+      flex-direction:row; flex:none; contain:none; gap:2px; padding:2px; border-radius:12px;
+      overflow:auto hidden; overscroll-behavior:contain; background:transparent;
+    }
+    .ams-sheet .ams-tab {width:44px; min-width:34px; flex-shrink:1; height:44px; border-radius:11px}
+    .ams-sheet .ams-tab[aria-selected=true] {background:var(--ams-tint); box-shadow:inset 0 0 0 1px var(--ams-soft)}
+    .ams-sheet .ams-tab .ams-icon {width:22px; height:22px}
+    .ams-sheet .ams-head {flex:none; height:44px; padding:0; gap:0}
+    .ams-sheet .ams-head>span {display:none}
+    .ams-sheet label.ams-search {width:100%; height:100%; flex-direction:row-reverse; background:var(--ams-soft); border-radius:12px; gap:8px; padding:0 12px}
+    .ams .ams-sheet .ams-search input {width:100%; height:100%; text-align:left; font-size:16px; font-weight:400}
+    .ams-sheet .ams-search svg {width:18px; height:18px}
+    .ams-sheet .ams-search:focus-within {box-shadow:inset 0 0 0 1.5px var(--ams-blue)}
+    .ams-sheet .ams-list {max-height:min(62dvh,480px); min-height:0}
+    .ams-sheet .ams-pane .ams-list {height:min(42dvh,252px)}
+    .ams-sheet .ams-row {min-height:48px; border-radius:11px; font-size:15px; gap:8px}
+    .ams-sheet .ams-name {
+      display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+      white-space:normal; overflow-wrap:anywhere;
+    }
+    .ams-sheet .ams-pill {height:34px; font-size:13px; padding:0 10px}
+    .ams-sheet .ams-empty {margin:auto; font-size:14px; line-height:20px}
+    .ams-sheet .ams-note {padding:0 8px 10px; font-size:13px}
+    .ams-sheet .ams-track {height:44px; flex:none; border-radius:12px}
+    .ams-sheet .ams-summary {display:none}
+    .ams-sheet .ams-current {font-size:14px; margin-left:10px; color:var(--ams-dim)}
+    .ams-sheet .ams-ends {margin:6px 2px 10px; font-size:13px}
     @media(prefers-reduced-motion:reduce) {
-      .ams *,.ams .ams-popup,.ams .ams-search input {transition:none!important}
-      .ams .ams-search input:focus {width:96px}
+      .ams *,.ams .ams-popup,.ams .ams-sheet::backdrop {transition:none!important}
     }
   `;
 
   const icons = {
+    close: 'M6 6l12 12M6 18 18 6',
     down: 'm6 9 6 6 6-6',
     right: 'm9 6 6 6-6 6',
     check: 'M5 12.5 10 17l9-10',
@@ -148,46 +203,60 @@
   };
   const labels = {
     models: 'Models', providers: 'Providers', search: 'Quick search', empty: 'No models match.',
+    emptyProvider: 'This provider has no models.', emptyCatalog: 'No models available.', close: 'Close',
     effort: 'Effort', more: 'More models', low: 'Faster', high: 'Smarter', placeholder: 'Select model'
   };
+  // Legacy models without a provider must never appear under another brand.
+  const moreGroup = Symbol('moreModels');
   let nextId = 0;
   function attrs(el, values) {
     for (const [key, value] of Object.entries(values)) el.setAttribute(key, value);
     return el;
   }
 
-  // Matches in catalogue order, including abbreviated queries such as "clsn".
-  function matches(model, query) {
-    const text = [model.id, model.name, ...(model.keywords || [])].join(' ').toLowerCase();
+  // Start abbreviations like "clsn" at a word boundary, never at the "de" in Claude.
+  function matchesShorthand(text, query) {
     let at = 0;
-    for (const c of query) {
-      const pos = text.indexOf(c, at);
-      if (pos < 0) return false;
-      at = pos + 1;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] !== query[at]) continue;
+      if (!at && i && /[\p{L}\p{N}]/u.test(text[i - 1])) continue;
+      if (++at === query.length) return true;
     }
-    return true;
+    return false;
+  }
+
+  function matchesModel(model, provider, terms, allowShorthand) {
+    const fields = [model.id, model.name, ...(model.keywords || [])].map(value => String(value).toLowerCase());
+    const source = provider && [provider.id, provider.name].map(value => value.toLowerCase());
+    return terms.every(term => fields.some(field => field.includes(term)) ||
+      source?.some(field => field.includes(term)) ||
+      (allowShorthand && fields.some(field => matchesShorthand(field, term))));
   }
 
   function configure(opts) {
     const { models = [], moreModels = [], levels = [], providers = [] } = opts;
     const all = [...models, ...moreModels];
-    for (const [items, key] of [[all, 'id'], [providers, 'id'], [levels, 'value']]) {
+    const validate = (items, key) => {
+      if (!Array.isArray(items)) throw new TypeError('AiModelSelector requires an array for ' + key);
       const ids = items.map(item => item[key]);
       if (ids.some(id => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length) {
         throw new TypeError('AiModelSelector requires unique, non-empty strings for ' + key);
       }
+    };
+    validate(all, 'id');
+    validate(providers, 'id');
+    validate(levels, 'value');
+    for (const model of all) {
+      if (model.levels !== undefined) validate(model.levels, 'value');
     }
     const byProvider = new Map(providers.map(p => [p.id, p]));
     if (providers.length && models.some(m => !byProvider.has(m.provider))) {
       throw new TypeError('Unknown model provider');
     }
     const selected = all.find(m => m.id === opts.value);
-    const provider = byProvider.get(opts.provider)?.id ?? selected?.provider ?? providers[0]?.id;
-    const effort = levels.find(l => l.value === opts.effort)?.value ?? levels[0]?.value;
+    const provider = byProvider.get(opts.provider)?.id ?? byProvider.get(selected?.provider)?.id ?? providers[0]?.id;
     return {
-      models, moreModels, levels, providers, byProvider, selected, provider, effort,
-      // An explicit boolean keeps the original immediate-close / stay-open modes.
-      closeAfterEffort: levels.length > 0 && opts.closeOnSelect == null,
+      models, moreModels, catalogue: all, providers, byProvider, selected, provider,
       slider: (opts.effortVariant ?? (providers.length ? 'slider' : 'list')) === 'slider',
       labels: { ...labels, ...opts.labels }
     };
@@ -197,9 +266,11 @@
     constructor(mount, options = {}) {
       this.doc = mount.ownerDocument;
       this.win = this.doc.defaultView;
+      this.narrow = this.win.matchMedia('(max-width: 600px)');
       const root = mount.getRootNode();
       do { this.id = 'ams-' + (++nextId); } while (root.querySelector('#' + this.id + '-trigger'));
       this.options = {};
+      this.efforts = new Map();
       this.el = this.node('span', 'ams');
       this.trigger = attrs(this.node('button', 'ams-trigger'), {
         type: 'button', id: this.id + '-trigger', 'aria-haspopup': 'dialog', 'aria-expanded': false
@@ -246,16 +317,63 @@
     get value() { return this.selected?.id; }
     get isOpen() { return !!this.panel; }
 
+    // Models without an override keep sharing the original selector-wide setting.
+    syncEffort(requested) {
+      const model = this.selected;
+      this.levels = model?.levels ?? this.options.levels ?? [];
+      this.effortKey = model?.levels ? model.id : null;
+      this.closeAfterEffort = this.levels.length > 0 && this.options.closeOnSelect == null;
+      const candidates = [requested, this.efforts.get(this.effortKey), model?.defaultEffort, this.options.effort];
+      this.effort = candidates.find(value => this.levels.some(level => level.value === value))
+        ?? this.levels[0]?.value;
+    }
+
+    rememberEffort(value) {
+      this.effort = value;
+      this.efforts.set(this.effortKey, value);
+    }
+
+    // Prefer the model's image or path, then the provider's own artwork.
+    appendMark(parent, item, provider) {
+      const fallback = () => {
+        if (item.mark) parent.append(this.icon(null, item.mark));
+        else if (provider) this.appendMark(parent, provider);
+        else if (parent.classList.contains('ams-tab')) parent.textContent = item.name.slice(0, 1);
+        else parent.remove();
+      };
+      if (!item.iconUrl) return fallback();
+      const img = attrs(this.node('img', 'ams-icon'), {
+        alt: '', draggable: false, referrerpolicy: 'no-referrer', 'aria-hidden': true
+      });
+      img.onerror = () => {
+        img.remove();
+        fallback();
+      };
+      img.src = item.iconUrl;
+      parent.append(img);
+    }
+
     update(patch) {
       if (this.destroyed) return;
-      const opts = { ...this.options, value: this.value, effort: this.effort, provider: this.provider, ...patch };
+      const opts = { ...this.options, value: this.value, provider: this.provider, ...patch };
       if ('value' in patch && !('provider' in patch)) delete opts.provider;
       const config = configure(opts);
-      this.resumeQuery = '';
+      this.resumeSearch = null;
       const reopen = this.isOpen;
       if (reopen) this.close(false, false);
       Object.assign(this, config);
       this.options = opts;
+      if ('models' in patch || 'moreModels' in patch || 'levels' in patch) {
+        const scopes = new Map([[null, opts.levels]]);
+        for (const model of [...this.models, ...this.moreModels]) {
+          if (model.levels) scopes.set(model.id, model.levels);
+        }
+        for (const [key, value] of this.efforts) {
+          if (!scopes.get(key)?.some(level => level.value === value)) this.efforts.delete(key);
+        }
+      }
+      this.syncEffort(patch.effort);
+      if ('effort' in patch && this.effort != null) this.rememberEffort(this.effort);
       this.el.className = 'ams ' + (opts.className || '');
       this.trigger.disabled = !!opts.disabled;
       this.title.textContent = this.selected?.name ?? this.labels.placeholder;
@@ -264,13 +382,37 @@
     }
 
     popup(kind, label, anchor) {
-      const panel = attrs(this.node('div', 'ams-popup ' + kind), {
-        role: 'dialog', 'aria-label': label, popover: 'manual',
+      const panel = attrs(this.node(this.sheet ? 'dialog' : 'div', 'ams-popup ' + kind), {
+        role: 'dialog', 'aria-label': label,
         id: this.id + (anchor === this.trigger ? '-main' : '-sub')
       });
       attrs(anchor, { 'aria-expanded': true, 'aria-controls': panel.id });
       this.el.append(panel);
-      panel.showPopover?.();
+      if (this.sheet) {
+        panel.classList.add('ams-sheet');
+        const header = this.node('div', 'ams-sheet-header');
+        header.append(this.node('span', 'ams-cut', label));
+        if (anchor === this.trigger && this.providers.length) {
+          header.append(this.node('span', 'ams-sheet-provider ams-cut'));
+        }
+        const close = attrs(this.node('button', 'ams-close'), { type: 'button', 'aria-label': this.labels.close });
+        close.append(this.icon('close'));
+        header.append(close);
+        panel.append(header);
+        const dismiss = () => anchor === this.trigger ? this.close() : this.closeSub();
+        close.onclick = dismiss;
+        panel.oncancel = event => { event.preventDefault(); dismiss(); };
+        panel.onclick = event => {
+          if (event.target !== panel) return;
+          const r = panel.getBoundingClientRect();
+          if (event.clientY < r.top || event.clientY > r.bottom ||
+              event.clientX < r.left || event.clientX > r.right) dismiss();
+        };
+        panel.showModal();
+      } else {
+        panel.setAttribute('popover', 'manual');
+        panel.showPopover?.();
+      }
       return panel;
     }
 
@@ -281,10 +423,11 @@
       panel.removeAttribute('id');
       panel.inert = true;
       panel.dataset.exiting = '';
+      if (panel.open) panel.close();
       // Detach the old IDs immediately so rapid reopening never duplicates a listbox.
       panel.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
       if (this.win.matchMedia('(prefers-reduced-motion:reduce)').matches) panel.remove();
-      else this.win.setTimeout(() => panel.remove(), 105);
+      else this.win.setTimeout(() => panel.remove(), this.sheet ? 170 : 105);
     }
 
     open(notify = true) {
@@ -292,6 +435,15 @@
       const multi = this.providers.length > 0;
       this.session = new this.win.AbortController();
       const signal = this.session.signal;
+      const layout = this.options.presentation ?? 'auto';
+      this.sheet = layout === 'sheet' || (layout === 'auto' && this.narrow.matches);
+      if (layout === 'auto') {
+        this.narrow.addEventListener('change', () => {
+          this.rememberSearch();
+          this.close(false, false);
+          this.open(false);
+        }, { signal });
+      }
       this.panel = this.popup(multi ? 'ams-multi' : '', this.labels.models, this.trigger);
       this.panel.classList.toggle('ams-framed', this.options.variant === 'framed');
       const pane = multi ? this.buildProviders() : this.panel;
@@ -339,6 +491,7 @@
       this.closeSub(false);
       this.dismiss(this.panel, this.trigger);
       this.panel = this.main = this.search = this.rail = this.pill = this.effortRow = null;
+      this.providerTabs = this.searchProvider = null;
       if (restore) this.trigger.focus({ preventScroll: true });
       if (notify) this.options.onOpenChange?.(false);
     }
@@ -357,6 +510,17 @@
       const left = vp?.offsetLeft || 0, top = vp?.offsetTop || 0;
       const right = left + (vp?.width || this.win.innerWidth);
       const bottom = top + (vp?.height || this.win.innerHeight);
+      if (this.sheet) {
+        for (const panel of [this.panel, this.sub]) {
+          if (!panel) continue;
+          const style = panel.style;
+          style.setProperty('--screen', (bottom - top) + 'px');
+          style.width = (right - left) + 'px';
+          style.left = left + 'px';
+          style.bottom = (this.win.innerHeight - bottom) + 'px';
+        }
+        return;
+      }
       const fit = (x, a, b) => Math.max(a, Math.min(x, b));
       const place = (panel, x, y, origin, shift) => {
         const { style } = panel;
@@ -395,7 +559,7 @@
     buildProviders() {
       const grid = this.node('div', 'ams-grid');
       const rail = this.rail = attrs(this.node('div', 'ams-rail'), {
-        role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': this.labels.providers
+        role: 'tablist', 'aria-orientation': this.sheet ? 'horizontal' : 'vertical', 'aria-label': this.labels.providers
       });
       const pane = this.node('div', 'ams-pane');
       const head = this.node('div', 'ams-head ams-small');
@@ -405,11 +569,12 @@
         'aria-label': this.labels.search, placeholder: this.labels.search,
         spellcheck: false, autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off'
       });
-      // A pick resumes the filtered catalogue once. Dismissing without a pick clears it.
-      input.value = this.resumeQuery;
-      this.resumeQuery = '';
+      // Resume the query and its provider together, including on layout changes.
+      input.value = this.resumeSearch?.query ?? '';
+      this.searchProvider = this.resumeSearch?.provider;
+      this.resumeSearch = null;
       input.oninput = () => {
-        this.resumeQuery = '';
+        this.resumeSearch = null;
         this.render();
       };
       label.append(input, this.icon('search'));
@@ -417,22 +582,83 @@
       pane.append(head);
       grid.append(rail, pane);
       this.panel.append(grid);
-      for (const p of this.providers) {
+      this.providerTabs = new Map();
+      const sources = [...this.providers];
+      if (this.moreModels.some(model => !this.byProvider.has(model.provider))) {
+        sources.push({ id: moreGroup, name: this.labels.more });
+      }
+      for (const p of sources) {
         const tab = attrs(this.node('button', 'ams-tab'), {
           type: 'button', role: 'tab', title: p.name, 'aria-label': p.name,
           'aria-controls': this.id + '-models'
         });
-        if (p.mark) tab.append(this.icon(null, p.mark));
-        else tab.textContent = p.name.slice(0, 1);
+        if (p.id === moreGroup) tab.textContent = '…';
+        else this.appendMark(tab, p);
         tab.onclick = () => {
+          if (input.value.trim()) {
+            if (this.searchProvider === p.id) return;
+            this.searchProvider = p.id;
+            this.render();
+            return;
+          }
           const changed = this.provider !== p.id;
           this.provider = p.id;
+          input.value = '';
+          this.resumeSearch = null;
           this.render();
           if (changed) this.options.onProviderChange?.(p.id);
         };
-        rail.append(tab);
+        this.providerTabs.set(p.id, tab);
       }
       return pane;
+    }
+
+    searchGroups(query) {
+      const groups = new Map();
+      const terms = query.split(/\s+/);
+      // A literal hit anywhere in the catalogue takes priority over abbreviations.
+      for (const allowShorthand of [false, true]) {
+        for (const model of this.catalogue) {
+          const provider = this.byProvider.get(model.provider);
+          if (!matchesModel(model, provider, terms, allowShorthand)) continue;
+          const id = provider?.id ?? moreGroup;
+          if (!groups.has(id)) groups.set(id, []);
+          groups.get(id).push(model);
+        }
+        if (groups.size) break;
+      }
+      return groups;
+    }
+
+    renderProviders(groups, initial) {
+      let selected = this.provider;
+      if (groups) {
+        const preferred = this.searchProvider ?? this.provider;
+        selected = groups.has(preferred) ? preferred : [...this.providerTabs.keys()].find(id => groups.has(id));
+        if (selected !== undefined) this.searchProvider = selected;
+      } else {
+        this.searchProvider = null;
+      }
+      const tabs = [];
+      for (const [id, tab] of this.providerTabs) {
+        if (groups && !groups.has(id)) continue;
+        if (id === moreGroup && (!groups || groups.size === 1)) continue;
+        tab.setAttribute('aria-selected', id === selected);
+        tab.tabIndex = id === selected ? 0 : -1;
+        tabs.push(tab);
+      }
+      // Keep focused buttons attached while navigating between matching providers.
+      const current = this.rail.children;
+      const changed = current.length !== tabs.length || tabs.some((tab, i) => current[i] !== tab);
+      if (changed) this.rail.replaceChildren(...tabs);
+      const entry = this.providerTabs.get(selected);
+      if (entry?.parentElement && (initial || changed)) this.reveal(this.rail, entry);
+      const source = entry?.title ?? '';
+      const heading = this.panel.querySelector(this.sheet ? '.ams-sheet-provider' : '.ams-head>.ams-cut');
+      heading.textContent = this.sheet || (groups && source) ? source : this.labels.models;
+      heading.title = heading.textContent;
+      this.main.el.setAttribute('aria-label', groups && source ? this.labels.models + ' · ' + source : this.labels.models);
+      return selected;
     }
 
     list(parent, name, input) {
@@ -440,9 +666,10 @@
         role: 'listbox', 'aria-label': name, id: this.id + (parent === this.sub ? '-items' : '-models')
       });
       if (input) input.setAttribute('aria-controls', el.id);
-      else el.tabIndex = -1;
+      el.tabIndex = -1;
       parent.append(el);
-      return { el, focus: input || el, rows: [], active: -1, prefix: '', time: 0 };
+      const focus = input && this.options.autoFocusSearch === true ? input : el;
+      return { el, input, focus, rows: [], active: -1, prefix: '', time: 0 };
     }
 
     highlight(list, index, scroll = true) {
@@ -452,11 +679,17 @@
       list.active = index;
       row.setAttribute('aria-selected', 'true');
       list.focus.setAttribute('aria-activedescendant', row.id);
+      if (list.input !== list.focus) list.input?.setAttribute('aria-activedescendant', row.id);
       if (scroll) this.reveal(list.el, row);
     }
 
     reveal(container, row) {
       const a = container.getBoundingClientRect(), b = row.getBoundingClientRect();
+      if (this.sheet && container === this.rail) {
+        if (b.left < a.left) container.scrollLeft -= a.left - b.left + 2;
+        if (b.right > a.right) container.scrollLeft += b.right - a.right + 2;
+        return;
+      }
       if (b.top < a.top) container.scrollTop -= a.top - b.top + 4;
       if (b.bottom > a.bottom) container.scrollTop += b.bottom - a.bottom + 4;
     }
@@ -488,39 +721,51 @@
       return { row, text };
     }
 
+    rememberSearch() {
+      this.resumeSearch = this.search?.value.trim()
+        ? { query: this.search.value, provider: this.searchProvider }
+        : null;
+    }
+
     finishSelection() {
-      this.resumeQuery = this.search?.value || '';
+      this.rememberSearch();
       this.close();
     }
 
     confirmEffort(value) {
-      this.effort = value;
+      this.rememberEffort(value);
       if (this.closeAfterEffort) this.finishSelection();
       else this.closeSub();
       this.options.onEffortChange?.(value);
     }
 
     selectModel(model) {
+      this.closeSub(false);
       this.selected = model;
+      this.syncEffort();
       this.title.textContent = model.name;
       if (!this.closeAfterEffort && this.options.closeOnSelect !== false) {
         this.finishSelection();
       } else {
         // The model is already selected even if the user dismisses without changing effort.
-        if (this.closeAfterEffort) this.resumeQuery = this.search?.value || '';
+        if (this.closeAfterEffort) this.rememberSearch();
         this.render(true);
         this.position();
         this.main.focus.focus({ preventScroll: true });
       }
-      this.options.onValueChange?.(model.id, model);
+      this.options.onValueChange?.(model.id, model, this.effort);
     }
 
     modelRow(list, model) {
       const chosen = this.value === model.id;
       const { row, text } = this.row(list, model.name, () => this.selectModel(model), model.disabled);
       row.setAttribute('aria-checked', chosen);
-      const mark = model.mark || this.byProvider.get(model.provider)?.mark;
-      if (mark) row.prepend(this.icon(null, mark));
+      const provider = this.byProvider.get(model.provider);
+      if (model.iconUrl || model.mark || provider?.iconUrl || provider?.mark) {
+        const slot = this.node('span', 'ams-mark');
+        row.prepend(slot);
+        this.appendMark(slot, model, provider);
+      }
       if (model.description) text.append(this.node('span', 'ams-small ams-cut', model.description));
       if (chosen && this.slider && this.levels.length && list === this.main) {
         const level = this.levels.find(l => l.value === this.effort);
@@ -555,7 +800,7 @@
         row.append(this.node('span', 'ams-small ams-cut', level.label));
       }
       row.append(this.icon('right'));
-      if (kind === 'effort') return row;
+      if (kind === 'effort' || this.sheet) return row;
       row.onpointerenter = e => {
         if (e.pointerType !== 'mouse' || this.sub?.dataset.kind === 'effort') return;
         clearTimeout(this.hoverTimer);
@@ -576,26 +821,28 @@
       list.rows = [];
       list.active = -1;
       list.focus.removeAttribute('aria-activedescendant');
-      if (this.rail) {
-        Array.from(this.rail.children).forEach((tab, index) => {
-          const active = this.provider === this.providers[index].id;
-          tab.tabIndex = active ? 0 : -1;
-          tab.setAttribute('aria-selected', active);
-        });
-      }
+      list.input?.removeAttribute('aria-activedescendant');
       const query = this.search?.value.trim().toLowerCase();
-      for (const model of this.models) {
-        if (query ? !matches(model, query) : this.rail && model.provider !== this.provider) continue;
-        this.modelRow(list, model);
+      let results = this.models;
+      if (this.rail) {
+        const groups = query ? this.searchGroups(query) : null;
+        const scope = this.renderProviders(groups, initial);
+        results = groups ? groups.get(scope) ?? [] : this.models.filter(model => model.provider === scope);
       }
+      for (const model of results) this.modelRow(list, model);
       const checked = list.rows.findIndex(row => row.getAttribute('aria-checked') === 'true');
-      if (this.levels.length && !this.slider && (!query || checked >= 0)) this.effortRow = this.subRow('effort');
-      if (!query && this.moreModels.length) this.subRow('more');
       if (!list.el.childElementCount) {
-        list.el.append(attrs(this.node('div', 'ams-empty ams-small', this.labels.empty), { role: 'status' }));
+        const message = query ? this.labels.empty : this.rail ? this.labels.emptyProvider : this.labels.emptyCatalog;
+        list.el.append(attrs(this.node('div', 'ams-empty ams-small', message), { role: 'status' }));
       }
+      // An entry from More models has no inline button in the main list.
+      const legacy = !query && this.moreModels.includes(this.selected);
+      const showListEffort = !this.slider && (checked >= 0 || (!this.rail && !this.selected && this.models.length));
+      if (this.levels.length && (legacy || showListEffort)) {
+        this.effortRow = this.subRow('effort');
+      }
+      if (!query && this.moreModels.length) this.subRow('more');
       this.highlight(list, initial && checked >= 0 ? checked : 0);
-      if (this.rail && initial) this.reveal(this.rail, this.rail.querySelector('[aria-selected=true]'));
     }
 
     openList(anchor, kind) {
@@ -644,8 +891,9 @@
       const sub = this.sub = this.popup('ams-side ams-slider', this.labels.effort, pill);
       sub.dataset.kind = 'effort';
       const summary = this.node('div', 'ams-summary ams-small', this.labels.effort);
-      const current = this.node('span', 'ams-current');
-      summary.append(current);
+      const current = this.node('span', 'ams-current ams-cut');
+      if (this.sheet) sub.querySelector('.ams-close').before(current);
+      else summary.append(current);
       const ends = this.node('div', 'ams-ends ams-small');
       ends.append(this.node('span', '', this.labels.low), this.node('span', '', this.labels.high));
       const track = this.node('div', 'ams-track');
@@ -668,7 +916,7 @@
       input.oninput = () => {
         const value = paint();
         if (!this.closeAfterEffort) {
-          this.effort = value;
+          this.rememberEffort(value);
           this.options.onEffortChange?.(value);
         }
       };
@@ -709,23 +957,23 @@
         else this.close();
         return;
       }
-      if (key === 'Tab' && this.sub) {
+      if (key === 'Tab' && this.sub && !this.sheet) {
         e.preventDefault();
         this.closeSub();
         return;
       }
-      if (target === this.pill || target.type === 'range' || target === this.trigger) return;
+      if (target === this.pill || target.type === 'range' || target === this.trigger || target.classList.contains('ams-close')) return;
       const navigation = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
       const next = (index, count) => {
         if (key === 'Home') return 0;
         if (key === 'End') return count - 1;
-        return (index + (key === 'ArrowDown' ? 1 : -1) + count) % count;
+        return (index + (key === 'ArrowDown' || key === 'ArrowRight' ? 1 : -1) + count) % count;
       };
       if (this.rail?.contains(target)) {
-        if (key === 'ArrowRight') {
+        if (key === (this.sheet ? 'ArrowDown' : 'ArrowRight')) {
           e.preventDefault();
           this.main.focus.focus({ preventScroll: true });
-        } else if (navigation.includes(key)) {
+        } else if (navigation.includes(key) || (this.sheet && (key === 'ArrowRight' || key === 'ArrowLeft'))) {
           e.preventDefault();
           const tabs = Array.from(this.rail.children);
           const tab = tabs[next(tabs.indexOf(target), tabs.length)];
@@ -741,9 +989,9 @@
       if (key === 'ArrowLeft' && this.secondary) {
         e.preventDefault();
         this.closeSub();
-      } else if (key === 'ArrowLeft' && this.rail && (!input || !target.selectionStart)) {
+      } else if (key === 'ArrowLeft' && this.rail?.childElementCount && (!input || !target.selectionStart)) {
         e.preventDefault();
-        this.rail.querySelector('[aria-selected=true]').focus();
+        this.rail.querySelector('[tabindex="0"]').focus();
       } else if (key === 'ArrowRight' && !target.value) {
         if (row?.hasAttribute('aria-haspopup')) {
           e.preventDefault();

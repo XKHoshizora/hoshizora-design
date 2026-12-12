@@ -11,18 +11,25 @@
 <h1>模型选择器回归</h1>
 <div id="host"></div>
 <pre id="results" role="status"></pre>
-<script src="../ai-model-selector.js"></script>
-<script src="../demo.js"></script>
+<script src="../ai-model-selector.js?v=41f89537"></script>
+<script src="../demo.js?v=5c7077ac"></script>
 <script type="module">
-  import Selector, { AiModelSelector } from '../ai-model-selector.mjs';
+  import Selector, { AiModelSelector } from '../ai-model-selector.mjs?v=3100e973';
   const host = document.querySelector('#host'), output = document.querySelector('#results');
   const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const settle = async panel => {
+    await tick();
+    await Promise.all(panel.getAnimations().map(animation => animation.finished.catch(() => {})));
+  };
   const key = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
   const change = (input, value) => {
     input.value = value;
     input.dispatchEvent(new Event('input', {bubbles:true}));
   };
   const rows = list => [...list.querySelectorAll('[role=option]')];
+  const providers = p => [...p.rail.children].map(tab => tab.getAttribute('aria-label')).join();
+  const activeSource = p => p.rail.querySelector('[aria-selected=true]')?.getAttribute('aria-label');
+  const heading = p => p.panel.querySelector(p.sheet ? '.ams-sheet-provider' : '.ams-head>.ams-cut').textContent;
   const assert = (ok, description) => { if (!ok) throw Error(description); };
   let errors = 0, count = 0, instances = [];
   function mount(options) {
@@ -52,9 +59,9 @@
   const sample = [{id:'a',name:'Alpha'},{id:'b',name:'Beta',disabled:true},{id:'c',name:'Charlie'}];
   await test('经典脚本和模块共存，样式和 ID 不重复', () => {
     assert(Selector === AiModelSelector && typeof window.AiModelSelector === 'function', '导出');
-    const a = mount({models:sample});
     const b = new window.AiModelSelector(host, {models:sample});
     instances.push(b);
+    const a = mount({models:sample});
     assert(document.querySelectorAll('#ams-style').length === 1 && a.trigger.id !== b.trigger.id, '重复挂载');
   });
   await test('键盘跳过禁用项，循环定位，回车确认，焦点返回', () => {
@@ -89,32 +96,155 @@
     assert(counts.join() === '4,3,2,3,2,2,1,2', '目录数量');
     p.close(); p.open();
     const rail = p.el.querySelector('[role=dialog]:not([inert]) [role=tablist]');
-    assert(rail.scrollTop > 0 && rail.scrollHeight > rail.clientHeight, '末尾的厂商需要可见');
+    const last = rail.lastElementChild.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+    assert(last.right <= bounds.right + 1 && last.bottom <= bounds.bottom + 1, '末尾的厂商需要可见');
   });
   await test('跨厂商检索，空状态，选中后再打开保留查询，取消清空', () => {
     const [,p] = demo(); p.open();
-    const input = document.activeElement;
+    const input = p.search;
+    input.focus();
     change(input,'zzzz');
     assert(p.el.querySelector('[role=status]')?.textContent === 'No models match.', '空结果');
+    assert(!p.rail.childElementCount, '无匹配时没有供应商按钮');
     change(input, 'clsn');
     assert(rows(p.el).length === 1 && rows(p.el)[0].innerText.includes('Sonnet'), '模糊搜索');
+    assert(providers(p) === 'Anthropic', '只保留 Anthropic');
     change(input,'qwen');
+    assert(providers(p) === 'Qwen' && p.rail.firstElementChild.getAttribute('aria-selected') === 'true', '单一匹配来源');
     key('ArrowDown'); key('Enter');
-    assert(document.activeElement === input && p.isOpen && !p.sub && p.pill, '选中后保留搜索和强度按钮');
+    assert(document.activeElement === p.main.focus && p.isOpen && !p.sub && p.pill, '选中后保留搜索和强度按钮');
     document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
     p.open();
-    assert(document.activeElement.value === 'qwen' && p.value === 'qwen3-coder', '恢复搜索');
-    const list = document.getElementById(document.activeElement.getAttribute('aria-controls'));
+    assert(p.search.value === 'qwen' && p.value === 'qwen3-coder' && providers(p) === 'Qwen', '恢复搜索和匹配来源');
+    const list = document.getElementById(p.search.getAttribute('aria-controls'));
     assert(list.querySelector('[aria-checked=true][aria-selected=true]')?.innerText.includes('Coder'), '定位当前模型');
     key('Escape'); p.open();
-    assert(document.activeElement.value === '', '取消清空');
+    assert(p.search.value === '' && p.rail.childElementCount === 8, '取消清空');
+  });
+  await test('从 Claude 输入 Dee 只显示 DeepSeek，清空恢复原选中模型', () => {
+    const [,p] = demo();
+    p.update({value:'claude-fable-5-2'});
+    p.open();
+    change(p.search,'D');
+    change(p.search,'De');
+    assert(activeSource(p) === 'Anthropic', 'Claude 末尾包含连续的 de');
+    change(p.search,'Dee');
+    assert(providers(p) === 'DeepSeek' && heading(p) === 'DeepSeek', 'Dee 不能跨 Claude 和型号拼接');
+    assert(rows(p.main.el).length === 2 && rows(p.main.el).every(row => row.textContent.includes('DeepSeek')), '仅列出两款 DeepSeek');
+    change(p.search,'  dEE   r1 ');
+    assert(rows(p.main.el).length === 1 && p.main.el.textContent.includes('DeepSeek R1'), '组合查询忽略大小写和多余空格');
+    change(p.search,'');
+    assert(activeSource(p) === 'Anthropic' && p.value === 'claude-fable-5-2' && p.pill, '搜索不影响实际选择');
+  });
+  await test('连续匹配优先于其他供应商的缩写，缩写仅从词首开始', () => {
+    const p = mount({
+      providers:[{id:'one',name:'First'}, {id:'two',name:'Second'}],
+      models:[{id:'a',name:'Claude Sonnet',provider:'one'}, {id:'b',name:'CLSN Pro',provider:'two'}]
+    });
+    p.open(); change(p.search,'clsn');
+    assert(providers(p) === 'Second' && p.main.el.textContent.includes('CLSN Pro'), '直接命中时隐藏其他来源的缩写匹配');
+    change(p.search,'dee');
+    assert(!p.rail.childElementCount && !rows(p.main.el).length, '目录中没有 DeepSeek 时也不拼接 Claude 尾部');
+    change(p.search,'snt');
+    assert(providers(p) === 'First' && p.main.el.textContent.includes('Claude Sonnet'), '支持从第二个词开头匹配缩写');
+  });
+  await test('全局检索可按供应商、模型及组合词查找，点击来源不丢失关键词', () => {
+    const [,p] = demo(), changes = [];
+    p.update({onProviderChange:id=>changes.push(id)});
+    p.open();
+    const search = value => change(p.search, value);
+    search(' MAX ');
+    assert(providers(p) === 'Qwen,MiniMax' && rows(p.main.el).length === 1, '保留两个来源，仅显示一个来源的结果');
+    assert(activeSource(p) === 'Qwen' && heading(p) === 'Qwen', '当前厂商未命中时选择首个匹配厂商');
+    p.rail.firstElementChild.click();
+    assert(p.search.value === ' MAX ' && providers(p) === 'Qwen,MiniMax', '单独筛选不影响其他匹配来源');
+    assert(rows(p.main.el).length === 1 && p.main.el.textContent.includes('Qwen3 Max'), '只显示该来源匹配模型');
+    p.rail.lastElementChild.click();
+    assert(rows(p.main.el).length === 1 && p.main.el.textContent.includes('MiniMax M2'), '可切换筛选来源');
+    p.rail.lastElementChild.click();
+    assert(rows(p.main.el).length === 1 && heading(p) === 'MiniMax', '再点当前来源也不混合显示');
+    search('ma');
+    assert(activeSource(p) === 'MiniMax' && rows(p.main.el).length === 1, '编辑查询优先保留当前命中来源');
+    search('Anthropic');
+    assert(providers(p) === 'Anthropic' && rows(p.main.el).length === 4, '新搜索重置筛选并匹配供应商名');
+    search('google  pro');
+    assert(providers(p) === 'Google' && rows(p.main.el).length === 1 && p.main.el.textContent.includes('Gemini 2.5 Pro'), '组合检索');
+    search('   ');
+    assert(p.rail.childElementCount === 8 && p.provider === 'google' && rows(p.main.el).length === 3, '恢复原先的浏览来源');
+    assert(!changes.length && p.value === 'gemini-2-5-pro', '检索不改浏览和选中值');
+  });
+  await test('来源键盘导航只在匹配项间移动，零结果时可安全返回', () => {
+    const [,p] = demo(); p.open();
+    change(p.search, 'max');
+    key('ArrowLeft');
+    assert(document.activeElement === p.rail.firstElementChild, '聚焦首个可见来源');
+    key(p.sheet ? 'ArrowRight' : 'ArrowDown');
+    assert(document.activeElement === p.rail.lastElementChild && p.search.value === 'max', '导航保留查询');
+    assert(p.main.el.textContent.includes('MiniMax M2') && rows(p.main.el).length === 1, '键盘筛选');
+    key(p.sheet ? 'ArrowDown' : 'ArrowRight');
+    change(p.search,'zzzz');
+    key('ArrowLeft'); key('ArrowUp'); key('Enter');
+    assert(!p.rail.childElementCount && p.isOpen && document.activeElement === p.main.el, '空结果无隐藏焦点');
+    change(p.search,'');
+    assert(p.rail.querySelector('[aria-selected=true]')?.getAttribute('aria-label') === 'Google', '清空后恢复来源');
+  });
+  await test('全局检索包含模型关键字及更多模型，保留无来源的匹配结果', () => {
+    const p = mount({
+      providers:[{id:'one',name:'First'},{id:'two',name:'Second'}],
+      models:[{id:'a',name:'Alpha',provider:'one',keywords:['编程']}],
+      moreModels:[{id:'b',name:'Beta',provider:'two',keywords:['编程']},{id:'old',name:'Legacy'}],
+    });
+    p.open(); change(p.search,'编程');
+    assert(providers(p) === 'First,Second' && rows(p.main.el).length === 1 && p.main.el.textContent.includes('Alpha'), '只显示当前来源');
+    p.rail.lastElementChild.click();
+    assert(rows(p.main.el).length === 1 && p.main.el.textContent.includes('Beta'), '可切换到旧模型的来源');
+    change(p.search,'Legacy');
+    assert(!p.rail.childElementCount && rows(p.main.el).length === 1, '无来源时不生成虚假按钮');
+    rows(p.main.el)[0].click();
+    assert(p.value === 'old' && !p.isOpen, '可选择旧模型');
+  });
+  await test('同名同图标模型按供应商隔离，确认后重新打开定位到正确来源', () => {
+    const log = [];
+    const shared = {name:'Shared Pro',mark:'M2 2h20v20H2z'};
+    const p = mount({
+      providers:[{id:'one',name:'North'},{id:'two',name:'South'}],
+      models:[{...shared,id:'north-pro',provider:'one'},{...shared,id:'south-pro',provider:'two'}],
+      levels:[{value:'low',label:'Low'}, {value:'high',label:'High'}],
+      value:'south-pro',onValueChange:(id, model)=>log.push([id,model.provider])
+    });
+    p.open(); change(p.search,'Shared');
+    assert(providers(p) === 'North,South' && activeSource(p) === 'South' && heading(p) === 'South', '优先保留原供应商');
+    assert(rows(p.main.el).length === 1 && p.pill && p.value === 'south-pro', '同名模型没有混排');
+    p.rail.firstElementChild.click();
+    assert(heading(p) === 'North' && p.search.value === 'Shared' && !p.pill, '切换来源不沿用另一模型的选中状态');
+    assert(!log.length && rows(p.main.el).length === 1, '浏览不改变选中模型');
+    rows(p.main.el)[0].click();
+    assert(p.pill && !p.sub && log.join() === 'north-pro,one', '选中正确的供应商和模型');
+    p.pill.click(); change(document.activeElement,'1'); key('Enter');
+    p.open();
+    assert(heading(p) === 'North' && p.search.value === 'Shared' && p.pill?.textContent === 'High', '恢复查询和结果所属来源');
+    change(p.search,'');
+    assert(activeSource(p) === 'South' && p.value === 'north-pro' && !p.pill, '清空恢复浏览来源，不改变选中值');
+  });
+  await test('未设置供应商的旧模型单独显示，不借用其他来源名称', () => {
+    const p = mount({
+      providers:[{id:'one',name:'North'}],
+      models:[{id:'a',provider:'one',name:'Orbit'}],
+      moreModels:[{id:'b',name:'Orbit Classic'}]
+    });
+    p.open(); change(p.search,'Orbit');
+    assert(heading(p) === 'North' && rows(p.main.el).length === 1 && !p.main.el.textContent.includes('Classic'), '来源内没有未归属模型');
+    p.rail.lastElementChild.click();
+    assert(heading(p) === 'More models' && rows(p.main.el).length === 1 && p.main.el.textContent.includes('Classic'), '通过更多模型访问未归属模型');
   });
   await test('厂商导航、强度滑杆与模型选中值相互独立', () => {
     const [a,p] = demo();
     const changes = [];
     p.update({onProviderChange:v=>changes.push(v),onEffortChange:v=>changes.push(v)});
-    p.open(); key('ArrowLeft'); key('ArrowDown'); key('ArrowUp'); key('ArrowRight');
-    assert(document.activeElement.getAttribute('role') === 'combobox', '返回搜索栏');
+    p.open(); key('ArrowLeft');
+    if (p.sheet) { key('ArrowRight'); key('ArrowLeft'); key('ArrowDown'); }
+    else { key('ArrowDown'); key('ArrowUp'); key('ArrowRight'); }
+    assert(document.activeElement === p.main.focus, '返回模型区域');
     key('ArrowRight');
     assert(document.activeElement === p.pill && !p.sub, '右键仅聚焦强度按钮');
     document.activeElement.click();
@@ -217,7 +347,7 @@
     const [p] = demo();
     host.className = 'light';
     p.open(); key('End'); key('ArrowUp'); key('ArrowRight');
-    await tick(); await tick();
+    await Promise.all([settle(p.panel), settle(p.sub)]);
     const light = getComputedStyle(p.trigger).getPropertyValue('--ams-paper');
     host.className = 'dark';
     assert(light !== getComputedStyle(p.trigger).getPropertyValue('--ams-paper'), '主题没有更新');
@@ -227,6 +357,185 @@
     }
     document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
     assert(!p.isOpen, '点击外部关闭');
+  });
+  const levels = [{value:'low',label:'Low'}, {value:'high',label:'High'}];
+  const catalogue = {
+    providers:[{id:'one',name:'One'},{id:'two',name:'Two'}], value:'a', levels, effort:'high',
+    models:[
+      {id:'a',name:'Alpha',provider:'one'},
+      {id:'b',name:'Beta',provider:'one',levels:[{value:'off',label:'Off'},{value:'on',label:'On'}],defaultEffort:'on'},
+      {id:'c',name:'Charlie',provider:'one',levels:[]}
+    ]
+  };
+  await test('按模型切换档位并记住上次选择，无档位模型直接收起', () => {
+    const changes = [];
+    const p = mount({...catalogue, onValueChange:(id,model,effort)=>changes.push([id,effort])});
+    p.open();
+    assert(p.pill.textContent === 'High', '继承默认值');
+    rows(p.main.el)[1].click();
+    assert(!p.sub && p.pill.textContent === 'On' && p.effort === 'on', '模型初值');
+    p.pill.click();
+    assert(document.activeElement.max === '1', '模型档位数量');
+    change(document.activeElement,'0'); key('Enter');
+    p.open(); rows(p.main.el)[0].click();
+    assert(p.effort === 'high', '恢复共享档位');
+    rows(p.main.el)[1].click();
+    assert(p.effort === 'off' && p.pill.textContent === 'Off', '恢复独立档位');
+    rows(p.main.el)[2].click();
+    assert(!p.isOpen && p.effort === undefined && p.value === 'c', '清除无效强度');
+    assert(changes.map(([id,v])=>id+'='+v).join() === 'b=on,a=high,b=off,c=undefined', '回调中的生效值');
+    p.open();
+    assert(!p.pill && !p.effortRow, '禁用强度');
+    rows(p.main.el)[1].click();
+    assert(p.isOpen && p.pill.textContent === 'Off', '从空档位切换到独立档位');
+  });
+  await test('单列表、更多模型与动态配置使用各自的有效档位', () => {
+    const p = mount({models:[sample[0]],moreModels:[{...sample[2],levels}],value:'a'});
+    p.open(); rows(p.main.el).at(-1).click(); rows(p.sub)[0].click();
+    assert(p.isOpen && !p.sub && p.effortRow.textContent.includes('Low'), '旧模型独立档位');
+    p.effortRow.click(); rows(p.sub)[1].click();
+    assert(p.effort === 'high' && !p.isOpen, '旧模型确认强度');
+    p.update({moreModels:[{...sample[2],levels:levels.slice(0,1)}]});
+    assert(p.effort === 'low', '移除失效档位');
+    let rejected = false;
+    try { p.update({models:[{...sample[0],levels:[levels[0],levels[0]]}]}); } catch { rejected = true; }
+    assert(rejected && p.effort === 'low', '拒绝重复档位');
+  });
+  await test('来源空、搜索无匹配和空目录分别显示对应文案', () => {
+    const p = mount({...catalogue,provider:'two',labels:{emptyProvider:'空来源',empty:'无匹配',emptyCatalog:'空目录'}});
+    const status = () => p.main.el.querySelector('[role=status]')?.textContent;
+    p.open();
+    assert(status() === '空来源', '空来源提示');
+    change(p.search,'zzz'); assert(status() === '无匹配', '无匹配提示');
+    change(p.search,'Alpha'); assert(rows(p.main.el).length === 1, '跨来源检索');
+    assert(providers(p) === 'One', '搜索不保留空来源');
+    change(p.search,'');
+    assert(status() === '空来源' && providers(p) === 'One,Two', '清空后恢复空来源');
+    p.update({providers:[],models:[]});
+    assert(status() === '空目录', '空目录提示');
+  });
+  await test('供应商栏和模型行使用各自的 Logo，跨来源搜索和选中模型后保持一致', () => {
+    const [,p] = demo();
+    p.open();
+    const path = el => el.querySelector('svg.ams-icon path')?.getAttribute('d');
+    const tab = name => p.rail.querySelector('[aria-label="' + name + '"]');
+    const model = name => rows(p.main.el).find(row => row.textContent.includes(name));
+    for (const [source, family] of [['Google','Gemini'],['Moonshot','Kimi'],['Anthropic','Claude']]) {
+      tab(source).click();
+      const providerMark = path(tab(source));
+      const modelMark = path(model(family));
+      assert(providerMark && modelMark && providerMark !== modelMark, source + ' 和 ' + family + ' 图标应分开');
+      assert(rows(p.main.el).every(row => path(row) === modelMark), family + ' 各型号使用相同品牌图标');
+    }
+    const claude = path(model('Claude Fable')), anthropic = path(tab('Anthropic'));
+    change(p.search,'D');
+    assert(providers(p) === 'Anthropic,DeepSeek,Mistral,Qwen' && activeSource(p) === 'Anthropic', '搜索 D 保留四个来源并高亮 Anthropic');
+    assert(rows(p.main.el).length === 4 && !model('DeepSeek'), 'Anthropic 只显示四个 Claude 型号');
+    assert(path(tab('Anthropic')) === anthropic && path(model('Claude Fable')) === claude, '搜索中分别保留两种图标');
+    tab('DeepSeek').click();
+    assert(rows(p.main.el).length === 2 && !model('Claude') && heading(p) === 'DeepSeek', '切换到 DeepSeek 后只显示两个匹配项');
+    assert(path(model('DeepSeek V3.2')) === path(tab('DeepSeek')), '未提供独立图标的模型继承供应商图标');
+    tab('Anthropic').click();
+    model('Claude Fable').click();
+    assert(path(p.main.el.querySelector('[aria-checked=true]')) === claude && p.pill && !p.sub, '选中后使用模型图标且不自动展开强度');
+  });
+  await test('来源图片、模型图片、继承图标和加载失败回退', async () => {
+    const src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
+    const p = mount({
+      providers:[{id:'img',name:'Image',iconUrl:src}],
+      models:[{id:'i',name:'Inherit',provider:'img'},{id:'m',name:'Model',provider:'img',iconUrl:src+'#model',mark:'M1 1h12v12z'}],
+    });
+    p.open();
+    const images = [...p.panel.querySelectorAll('img')];
+    await Promise.all(images.map(img=>img.decode()));
+    assert(images.length === 3 && images.every(img=>img.naturalWidth && img.alt === ''), '图片解码');
+    assert(images[2].src.endsWith('#model'), '模型覆盖来源');
+    images[2].dispatchEvent(new Event('error'));
+    assert(rows(p.main.el)[1].querySelector('svg.ams-icon'), '图片失败使用 SVG');
+  });
+  await test('桌面和窄屏默认聚焦模型列表，仅显式开启时自动聚焦搜索框', () => {
+    const p = mount(catalogue);
+    const small = matchMedia('(max-width: 600px)').matches;
+    let searchFocusCount = 0;
+    p.el.addEventListener('focusin', e => {
+      if (e.target.matches('[role=combobox]')) searchFocusCount++;
+    });
+    p.trigger.click();
+    assert(p.panel.matches('dialog:modal') === small, '默认形态');
+    assert(document.activeElement === p.main.el && searchFocusCount === 0, '打开时聚焦列表');
+    rows(p.main.el)[1].click();
+    assert(p.value === 'b' && document.activeElement === p.main.el && !p.sub && searchFocusCount === 0, '选模型不聚焦搜索框');
+    key('ArrowUp'); key('Enter');
+    assert(p.value === 'a' && searchFocusCount === 0, '方向键可直接选模型');
+    p.search.focus(); change(p.search,'Beta'); key('Enter');
+    assert(p.value === 'b' && document.activeElement === p.main.el && searchFocusCount === 1, '确认搜索结果后返回列表');
+    p.close(); p.trigger.click();
+    assert(p.search.value === 'Beta' && document.activeElement === p.main.el && searchFocusCount === 1, '恢复查询时不聚焦输入框');
+    p.update({presentation:'popover',autoFocusSearch:false});
+    assert(!p.panel.matches('dialog') && document.activeElement === p.main.el, '强制浮层并禁用自动聚焦');
+    p.update({presentation:'sheet',autoFocusSearch:true});
+    assert(p.panel.matches('dialog:modal') && document.activeElement === p.search, '显式开启聚焦');
+  });
+  await test('搜索框聚焦、输入和失焦时，文字左对齐且框与图标不移动', async () => {
+    const p = mount(catalogue);
+    p.open();
+    await settle(p.panel);
+    const input = p.search, icon = input.parentElement.querySelector('svg');
+    const geometry = () => {
+      const box = input.getBoundingClientRect();
+      return [box.left, box.width, icon.getBoundingClientRect().left].join();
+    };
+    const initial = geometry();
+    assert(getComputedStyle(input).textAlign === 'left', '空搜索框左对齐');
+    for (const value of ['', 'Alpha']) {
+      input.focus();
+      change(input, value);
+      await settle(input);
+      assert(document.activeElement === input && getComputedStyle(input).textAlign === 'left' && geometry() === initial, '聚焦时保持位置');
+      p.rail.firstElementChild.focus();
+      await settle(input);
+      assert(document.activeElement !== input && getComputedStyle(input).textAlign === 'left' && geometry() === initial, '失焦时保持位置');
+    }
+  });
+  await test('底部面板贴合视口，手动展开强度，可逐层关闭并恢复焦点', async () => {
+    const p = mount({...catalogue,presentation:'sheet'});
+    p.open();
+    assert(document.activeElement === p.main.el, '打开不抢搜索焦点');
+    await settle(p.panel);
+    const box = p.panel.getBoundingClientRect();
+    assert(Math.abs(box.bottom-innerHeight) < 2 && Math.abs(box.width-innerWidth) < 2, '底部对齐');
+    rows(p.main.el)[1].click();
+    assert(document.activeElement === p.main.el && !p.sub, '点击模型只出现按钮');
+    p.pill.click();
+    assert(p.sub.matches('dialog:modal') && document.activeElement.type === 'range', '打开子面板');
+    p.sub.querySelector('.ams-close').click();
+    assert(p.isOpen && !p.sub && document.activeElement === p.pill, '返回主面板');
+    p.panel.querySelector('.ams-close').click();
+    assert(!p.isOpen && document.activeElement === p.trigger && !host.querySelector(':modal'), '全部关闭');
+  });
+  await test('底部面板显示来源名，只有主动搜索才聚焦，搜索图标不被内边距挤压', () => {
+    const p = mount({...catalogue,presentation:'sheet'});
+    let focused = 0;
+    p.el.addEventListener('focusin', e => { if (e.target.matches('[role=combobox]')) focused++; });
+    p.open();
+    const source = p.panel.querySelector('.ams-sheet-provider');
+    const icon = p.search.parentElement.querySelector('svg');
+    assert(source.textContent === 'One' && parseFloat(getComputedStyle(icon).paddingLeft) === 0, '来源和放大镜');
+    p.rail.lastElementChild.click();
+    assert(source.textContent === 'Two' && focused === 0, '切来源时没有触发输入框焦点');
+    p.search.focus(); change(p.search, 'Beta');
+    assert(focused === 1 && source.textContent === 'One', '跨来源搜索时显示当前命中的供应商');
+    key('Enter'); p.pill.click(); key('Escape'); key('Escape'); p.open();
+    assert(focused === 1 && document.activeElement === p.main.el, '重新打开仍无需键盘');
+  });
+  await test('窄屏选中长名称时，模型后缀和强度按钮都可见', () => {
+    const [,p] = demo();
+    p.update({presentation:'sheet'});
+    p.open(); rows(p.main.el)[2].click();
+    const row = rows(p.main.el)[2], name = row.querySelector('.ams-name');
+    assert(name.textContent.endsWith('Flash-Lite') && name.scrollWidth <= name.clientWidth + 1 &&
+      name.scrollHeight <= name.clientHeight + 1 && name.offsetHeight <= 40, '模型名完整显示');
+    assert(p.pill.offsetWidth > 0 && row.scrollWidth <= row.clientWidth + 1, '按钮未挤出可见区域');
   });
   document.title = errors ? 'FAIL' : 'PASS';
   output.textContent += document.title + ' · ' + (count-errors) + '/' + count;

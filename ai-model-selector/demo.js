@@ -1,15 +1,21 @@
 /*!
  * Baby UI Model Selector sample catalogue, Copyright 2026 Baby UI contributors.
  * Adapted to vanilla JS. Apache-2.0, see licenses/Baby-UI-Apache-2.0.txt.
- * Brand paths from Simple Icons (CC0), via the Baby UI demo.
+ * Brand paths from Simple Icons (CC0), via the Baby UI demo and
+ * https://github.com/simple-icons/simple-icons/tree/7dad6e38d8e8b8081e75d0a6d9a245e4d3f3e097/icons
  */
 (function () {
   'use strict';
+  const modelMarks = {
+    claude: 'm4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z',
+    gemini: 'M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81',
+    kimi: 'M21.765.351C22.998.351 24 1.353 24 2.586S22.998 4.82 21.765 4.82h-1.974c-.15 0-.26-.12-.26-.26V2.586A2.237 2.237 0 0 1 21.765.35M9.41 13.388l8.447-8.377c.16-.16.07-.471-.14-.471h-4.55s-.1.02-.14.06l-9.099 9.029c-.14.14-.35.02-.35-.21V4.81c0-.15-.1-.27-.221-.27H.22c-.12 0-.22.12-.22.27v18.57c0 .15.1.27.22.27h3.137c.12 0 .22-.12.22-.27v-3.79c0-.08.03-.16.08-.21l2.826-2.796c.07-.07.16-.08.241-.03l7.546 5.551a8.9 8.9 0 0 0 4.018 1.493c.12.01.23-.11.23-.27V19.76c0-.14-.08-.25-.19-.26a5.8 5.8 0 0 1-2.355-.942l-6.533-4.73c-.14-.09-.15-.32-.03-.441',
+  };
   const providers = [
     { id: 'anthropic', name: 'Anthropic',
       mark: 'M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z' },
     { id: 'google', name: 'Google',
-      mark: 'M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81' },
+      mark: 'M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z' },
     { id: 'deepseek', name: 'DeepSeek',
       mark: 'M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45' },
     { id: 'mistral', name: 'Mistral',
@@ -23,14 +29,21 @@
     { id: 'meta', name: 'Meta',
       mark: 'M6.915 4.03c-1.968 0-3.683 1.28-4.871 3.113C.704 9.208 0 11.883 0 14.449c0 .706.07 1.369.21 1.973a6.624 6.624 0 0 0 .265.86 5.297 5.297 0 0 0 .371.761c.696 1.159 1.818 1.927 3.593 1.927 1.497 0 2.633-.671 3.965-2.444.76-1.012 1.144-1.626 2.663-4.32l.756-1.339.186-.325c.061.1.121.196.183.3l2.152 3.595c.724 1.21 1.665 2.556 2.47 3.314 1.046.987 1.992 1.22 3.06 1.22 1.075 0 1.876-.355 2.455-.843a3.743 3.743 0 0 0 .81-.973c.542-.939.861-2.127.861-3.745 0-2.72-.681-5.357-2.084-7.45-1.282-1.912-2.957-2.93-4.716-2.93-1.047 0-2.088.467-3.053 1.308-.652.57-1.257 1.29-1.82 2.05-.69-.875-1.335-1.547-1.958-2.056-1.182-.966-2.315-1.303-3.454-1.303zm10.16 2.053c1.147 0 2.188.758 2.992 1.999 1.132 1.748 1.647 4.195 1.647 6.4 0 1.548-.368 2.9-1.839 2.9-.58 0-1.027-.23-1.664-1.004-.496-.601-1.343-1.878-2.832-4.358l-.617-1.028a44.908 44.908 0 0 0-1.255-1.98c.07-.109.141-.224.211-.327 1.12-1.667 2.118-2.602 3.358-2.602zm-10.201.553c1.265 0 2.058.791 2.675 1.446.307.327.737.871 1.234 1.579l-1.02 1.566c-.757 1.163-1.882 3.017-2.837 4.338-1.191 1.649-1.81 1.817-2.486 1.817-.524 0-1.038-.237-1.383-.794-.263-.426-.464-1.13-.464-2.046 0-2.221.63-4.535 1.66-6.088.454-.687.964-1.226 1.533-1.533a2.264 2.264 0 0 1 1.088-.285z' },
   ];
+  const levels = [
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium', badge: 'Recommended' },
+    { value: 'high', label: 'High' },
+    { value: 'extra', label: 'Extra' },
+    { value: 'max', label: 'Max', badge: '5× usage', tone: 'warning' },
+  ];
   const models = [
-    { id: 'claude-fable-5-2', provider: 'anthropic', name: 'Claude Fable 5.2' },
-    { id: 'claude-opus-5-5', provider: 'anthropic', name: 'Claude Opus 5.5' },
-    { id: 'claude-sonnet-5-5', provider: 'anthropic', name: 'Claude Sonnet 5.5' },
-    { id: 'claude-haiku-5-5', provider: 'anthropic', name: 'Claude Haiku 5.5' },
-    { id: 'gemini-2-5-pro', provider: 'google', name: 'Gemini 2.5 Pro' },
-    { id: 'gemini-2-5-flash', provider: 'google', name: 'Gemini 2.5 Flash' },
-    { id: 'gemini-2-5-flash-lite', provider: 'google', name: 'Gemini 2.5 Flash-Lite' },
+    { id: 'claude-fable-5-2', provider: 'anthropic', name: 'Claude Fable 5.2', mark: modelMarks.claude },
+    { id: 'claude-opus-5-5', provider: 'anthropic', name: 'Claude Opus 5.5', mark: modelMarks.claude },
+    { id: 'claude-sonnet-5-5', provider: 'anthropic', name: 'Claude Sonnet 5.5', mark: modelMarks.claude },
+    { id: 'claude-haiku-5-5', provider: 'anthropic', name: 'Claude Haiku 5.5', mark: modelMarks.claude },
+    { id: 'gemini-2-5-pro', provider: 'google', name: 'Gemini 2.5 Pro', mark: modelMarks.gemini },
+    { id: 'gemini-2-5-flash', provider: 'google', name: 'Gemini 2.5 Flash', mark: modelMarks.gemini, levels: levels.slice(0, 3) },
+    { id: 'gemini-2-5-flash-lite', provider: 'google', name: 'Gemini 2.5 Flash-Lite', mark: modelMarks.gemini, levels: levels.slice(0, 2) },
     { id: 'deepseek-v3-2', provider: 'deepseek', name: 'DeepSeek V3.2' },
     { id: 'deepseek-r1', provider: 'deepseek', name: 'DeepSeek R1' },
     { id: 'mistral-large', provider: 'mistral', name: 'Mistral Large' },
@@ -38,8 +51,8 @@
     { id: 'mistral-small', provider: 'mistral', name: 'Mistral Small' },
     { id: 'qwen3-max', provider: 'qwen', name: 'Qwen3 Max' },
     { id: 'qwen3-coder', provider: 'qwen', name: 'Qwen3 Coder' },
-    { id: 'kimi-k2-thinking', provider: 'moonshot', name: 'Kimi K2 Thinking' },
-    { id: 'kimi-k2', provider: 'moonshot', name: 'Kimi K2' },
+    { id: 'kimi-k2-thinking', provider: 'moonshot', name: 'Kimi K2 Thinking', mark: modelMarks.kimi },
+    { id: 'kimi-k2', provider: 'moonshot', name: 'Kimi K2', mark: modelMarks.kimi },
     { id: 'minimax-m2', provider: 'minimax', name: 'MiniMax M2' },
     { id: 'llama-4-maverick', provider: 'meta', name: 'Llama 4 Maverick' },
     { id: 'llama-4-scout', provider: 'meta', name: 'Llama 4 Scout' },
@@ -54,18 +67,41 @@
     { id: 'claude-opus-4-1', name: 'Claude Opus 4.1', description: 'Previous generation' },
     { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', description: 'Previous generation' },
   ];
-  const levels = [
-    { value: 'low', label: 'Low' },
-    { value: 'medium', label: 'Medium', badge: 'Recommended' },
-    { value: 'high', label: 'High' },
-    { value: 'extra', label: 'Extra' },
-    { value: 'max', label: 'Max', badge: '5× usage', tone: 'warning' },
-  ];
 
   window.mountModelSelectorDemo = function (mount, Selector) {
     const params = new URLSearchParams(location.search);
     document.documentElement.className = params.get('theme') === 'light' ? 'light' : 'dark';
     const variant = params.get('variant') === 'framed' ? 'framed' : 'plain';
+    if (params.get('example') === 'custom') {
+      document.documentElement.lang = 'zh-CN';
+      const artwork = (color, shape) => 'data:image/svg+xml,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+        '<rect width="24" height="24" rx="7" fill="' + color + '"/>' +
+        '<path fill="white" d="' + shape + '"/></svg>'
+      );
+      const shared = [{value:'low', label:'低'}, {value:'medium', label:'中'}, {value:'high', label:'高'}];
+      return [new Selector(mount, {
+        providers: [
+          { id: 'cloud', name: '云端', iconUrl: artwork('#497eff', 'M4 16 11 5h3L7 16zM10 16l5-8 5 8z') },
+          { id: 'local', name: '本地', iconUrl: artwork('#438778', 'M5 6h14v9H5zM8 17h8v2H8z') },
+        ],
+        models: [
+          { id: 'general', provider: 'cloud', name: '通用模型' },
+          { id: 'reason', provider: 'cloud', name: '推理模型', defaultEffort: 'high',
+            levels: [...shared, {value:'max', label:'最高'}],
+            iconUrl: artwork('#875ad6', 'M12 3 14.6 9.4 21 12 14.6 14.6 12 21 9.4 14.6 3 12 9.4 9.4z') },
+          { id: 'fast', provider: 'cloud', name: '快速模型', levels: [
+            { value: 'off', label: '关闭' }, { value: 'on', label: '开启' },
+          ] },
+          { id: 'basic', provider: 'cloud', name: '基础模型', levels: [] },
+        ],
+        levels: shared, value: 'general', effort: 'medium', variant,
+        labels: {
+          models: '模型', providers: '来源', search: '搜索模型', empty: '没有匹配的模型',
+          emptyProvider: '这个来源没有模型', close: '关闭', effort: '思考强度', low: '更快', high: '更深入',
+        },
+      })];
+    }
     if (params.get('example') === 'effort') {
       return [new Selector(mount, {
         models: [
@@ -78,8 +114,8 @@
       })];
     }
     const single = new Selector(mount, {
-      models: models.filter(m => m.provider === 'anthropic').map((m, i) => ({
-        ...m, description: descriptions[i],
+      models: models.filter(m => m.provider === 'anthropic').map(({ id, name, provider }, i) => ({
+        id, name, provider, description: descriptions[i],
       })),
       moreModels, variant, levels, value: 'claude-sonnet-5-5', effort: 'medium',
       effortDescription: 'Higher effort means more thorough responses, but takes longer and uses your limits faster.',
