@@ -1,9 +1,10 @@
-// 生成可独立分发的原生 ES 模块。两个组件的 .js 文件同时用作经典脚本和 CommonJS 入口。
+// 生成可独立分发的原生 ES 模块。各组件的 .js 文件同时用作经典脚本和 CommonJS 入口。
 import { readFile, writeFile } from 'node:fs/promises';
 
 const entries = [
   ['ai-image-loading/ai-image-loader', 'AiImageLoader'],
-  ['ai-typing-indicator/ai-typing-indicator', 'AiTypingIndicator']
+  ['ai-typing-indicator/ai-typing-indicator', 'AiTypingIndicator'],
+  ['ai-model-selector/ai-model-selector', 'AiModelSelector']
 ];
 const marker = "})(typeof self !== 'undefined' ? self : this, function () {";
 const checkOnly = process.argv.includes('--check');

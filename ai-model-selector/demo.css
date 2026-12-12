@@ -1,0 +1,47 @@
+@font-face {
+  font-family: "Inter Variable";
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("./fonts/inter-latin-variable.woff2") format("woff2");
+}
+html {
+  color-scheme: dark;
+  --canvas: oklch(17% .002 265);
+  --rim: oklch(21% .003 265);
+  --dot: oklch(100% 0 0 / .07);
+  background: var(--canvas);
+}
+html.light {
+  color-scheme: light;
+  --canvas: white;
+  --rim: oklch(97.5% .001 265);
+  --dot: oklch(16% .002 265 / .08);
+}
+body {
+  margin: 0;
+  width: calc(100% - 10px);
+  background: var(--rim);
+  border-radius: 12px;
+  padding: 4px;
+  box-sizing: border-box;
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: calc(100dvh - 32px);
+  padding: 16px;
+  box-sizing: border-box;
+  background: var(--canvas) radial-gradient(var(--dot) 1px, transparent 1px) 0 0 / 16px 16px;
+  border-radius: 8px;
+}
+#examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 16px 40px;
+  max-width: 100%;
+}
+@media (min-width: 640px) { main { padding: 32px; } }

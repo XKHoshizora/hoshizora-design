@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型选择器回归</title>
+<style>
+  body {font:14px/1.6 system-ui; margin:12px}
+  #host {display:flex; flex-wrap:wrap; gap:12px}
+  pre {white-space:pre-wrap}
+</style>
+<h1>模型选择器回归</h1>
+<div id="host"></div>
+<pre id="results" role="status"></pre>
+<script src="../ai-model-selector.js"></script>
+<script src="../demo.js"></script>
+<script type="module">
+  import Selector, { AiModelSelector } from '../ai-model-selector.mjs';
+  const host = document.querySelector('#host'), output = document.querySelector('#results');
+  const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const key = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+  const change = (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+  };
+  const rows = list => [...list.querySelectorAll('[role=option]')];
+  const assert = (ok, description) => { if (!ok) throw Error(description); };
+  let errors = 0, count = 0, instances = [];
+  function mount(options) {
+    const picker = new Selector(host, options);
+    instances.push(picker);
+    return picker;
+  }
+  function demo() {
+    const pair = window.mountModelSelectorDemo(host, Selector);
+    instances.push(...pair);
+    return pair;
+  }
+  async function test(name, run) {
+    count++;
+    try {
+      await run();
+      output.textContent += '✓ ' + name + '\n';
+    } catch (e) {
+      errors++;
+      output.textContent += '✗ ' + name + ' — ' + e.message + '\n';
+    } finally {
+      instances.forEach(p => p.destroy());
+      instances = [];
+      host.replaceChildren();
+    }
+  }
+  const sample = [{id:'a',name:'Alpha'},{id:'b',name:'Beta',disabled:true},{id:'c',name:'Charlie'}];
+  await test('经典脚本和模块共存，样式和 ID 不重复', () => {
+    assert(Selector === AiModelSelector && typeof window.AiModelSelector === 'function', '导出');
+    const a = mount({models:sample});
+    const b = new window.AiModelSelector(host, {models:sample});
+    instances.push(b);
+    assert(document.querySelectorAll('#ams-style').length === 1 && a.trigger.id !== b.trigger.id, '重复挂载');
+  });
+  await test('键盘跳过禁用项，循环定位，回车确认，焦点返回', () => {
+    const log = [];
+    const p = mount({models:sample,value:'a',onValueChange:v=>log.push(v),onOpenChange:v=>log.push(v)});
+    p.open();
+    key('ArrowUp'); key('ArrowDown'); key('ArrowDown'); key('Enter');
+    assert(p.value === 'c' && !p.isOpen && document.activeElement === p.trigger, '选中项或焦点');
+    assert(log.length === 3 && log.includes('c') && log.includes(false), '回调次数');
+    p.open(); key('a'); key('Enter');
+    assert(p.value === 'a', '前缀定位');
+  });
+  await test('五档强度和旧模型子菜单，左右键和 Escape 逐层返回', () => {
+    const [p] = demo();
+    p.open(); key('End'); key('ArrowUp'); key('ArrowRight');
+    assert(rows(document.activeElement).length === 5, '五档');
+    key('End'); key('Enter');
+    assert(p.effort === 'max' && !p.isOpen, '选择强度后收起');
+    p.open();
+    key('End'); key('ArrowRight'); key('ArrowLeft'); key('ArrowRight'); key('Escape');
+    assert(p.isOpen && !p.el.querySelector('[aria-expanded=true][role=option]'), '仅收起子菜单');
+    key('ArrowRight'); key('ArrowDown'); key('Enter');
+    assert(p.value === 'claude-sonnet-4-5' && p.isOpen && !p.sub, '选旧模型后留在主列表');
+    key('End'); key('ArrowUp'); key('ArrowRight'); key('End'); key('Enter');
+    assert(!p.isOpen && p.effort === 'max', '手动确认原强度');
+  });
+  await test('八个厂商和十九个模型，长列表可滚动，隐藏的模型不渲染', () => {
+    const [,p] = demo(); p.open();
+    const tabs = [...p.el.querySelectorAll('[role=tab]')];
+    assert(tabs.length === 8, '厂商数量');
+    const counts = tabs.map(tab => { tab.click(); return rows(p.el).length; });
+    assert(counts.join() === '4,3,2,3,2,2,1,2', '目录数量');
+    p.close(); p.open();
+    const rail = p.el.querySelector('[role=dialog]:not([inert]) [role=tablist]');
+    assert(rail.scrollTop > 0 && rail.scrollHeight > rail.clientHeight, '末尾的厂商需要可见');
+  });
+  await test('跨厂商检索，空状态，选中后再打开保留查询，取消清空', () => {
+    const [,p] = demo(); p.open();
+    const input = document.activeElement;
+    change(input,'zzzz');
+    assert(p.el.querySelector('[role=status]')?.textContent === 'No models match.', '空结果');
+    change(input, 'clsn');
+    assert(rows(p.el).length === 1 && rows(p.el)[0].innerText.includes('Sonnet'), '模糊搜索');
+    change(input,'qwen');
+    key('ArrowDown'); key('Enter');
+    assert(document.activeElement === input && p.isOpen && !p.sub && p.pill, '选中后保留搜索和强度按钮');
+    document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    p.open();
+    assert(document.activeElement.value === 'qwen' && p.value === 'qwen3-coder', '恢复搜索');
+    const list = document.getElementById(document.activeElement.getAttribute('aria-controls'));
+    assert(list.querySelector('[aria-checked=true][aria-selected=true]')?.innerText.includes('Coder'), '定位当前模型');
+    key('Escape'); p.open();
+    assert(document.activeElement.value === '', '取消清空');
+  });
+  await test('厂商导航、强度滑杆与模型选中值相互独立', () => {
+    const [a,p] = demo();
+    const changes = [];
+    p.update({onProviderChange:v=>changes.push(v),onEffortChange:v=>changes.push(v)});
+    p.open(); key('ArrowLeft'); key('ArrowDown'); key('ArrowUp'); key('ArrowRight');
+    assert(document.activeElement.getAttribute('role') === 'combobox', '返回搜索栏');
+    key('ArrowRight');
+    assert(document.activeElement === p.pill && !p.sub, '右键仅聚焦强度按钮');
+    document.activeElement.click();
+    change(document.activeElement, '4');
+    assert(p.isOpen && p.effort === 'medium' && p.el.querySelector('.ams-pill').textContent === 'Max', '滑动时只预览');
+    key('Enter');
+    assert(!p.isOpen && p.value === 'gemini-2-5-pro' && p.effort === 'max' && a.effort === 'medium', '互不干扰');
+    assert(changes.join() === 'deepseek,google,max', '回调参数');
+    assert(!p.isOpen && document.activeElement === p.trigger, '关闭');
+  });
+  await test('切换模型时只有选中行显示强度按钮，点击外部保留模型和强度', () => {
+    const [,p] = demo(), changes = [];
+    p.update({onEffortChange:v=>changes.push(v)});
+    p.open();
+    p.el.querySelector('[aria-label=Anthropic]').click();
+    rows(p.main.el)[0].click();
+    p.el.querySelector('[aria-label=Google]').click();
+    rows(p.main.el)[1].click();
+    const pill = p.main.el.querySelector('[aria-checked=true] .ams-pill');
+    assert(p.isOpen && !p.sub && !p.el.querySelector('input[type=range]'), '切换模型不能打开滑杆');
+    assert(p.main.el.querySelectorAll('.ams-pill').length === 1 && pill?.textContent === 'Medium', '按钮跟随选中项');
+    assert(pill.getAttribute('aria-expanded') === 'false' && p.trigger.textContent === 'Gemini 2.5 Flash', '模型立即生效');
+    document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    assert(!p.isOpen && p.value === 'gemini-2-5-flash' && p.effort === 'medium' && !changes.length, '只选模型');
+    p.open();
+    assert(rows(p.main.el)[1].contains(p.pill) && !p.sub, '重新打开仍位于新模型');
+  });
+  await test('跨厂商选模型后点击强度按钮，松手一次提交并收起', () => {
+    const [,p] = demo(), log = [];
+    p.update({onOpenChange:v=>log.push(v),onValueChange:v=>log.push(v),onEffortChange:v=>log.push(v)});
+    p.open();
+    p.el.querySelector('[aria-label=Anthropic]').click();
+    rows(p.el)[0].click();
+    const pill = rows(p.main.el)[0].querySelector('.ams-pill');
+    assert(p.isOpen && !p.sub && pill?.textContent === 'Medium', '选模型只显示按钮');
+    pill.click();
+    const slider = document.activeElement;
+    assert(slider.type === 'range' && p.value === 'claude-fable-5-2', '点击按钮打开滑杆');
+    slider.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+    change(slider,'2'); change(slider,'3'); change(slider,'4');
+    assert(p.isOpen && log.join() === 'true,claude-fable-5-2', '拖动中不能关闭或反复提交');
+    slider.dispatchEvent(new Event('change',{bubbles:true}));
+    slider.click();
+    assert(!p.isOpen && p.effort === 'max' && log.join() === 'true,claude-fable-5-2,false,max', '松手只提交一次');
+    assert(document.activeElement === p.trigger, '返回触发器');
+  });
+  await test('按 Esc 放弃强度预览，选择原档位仍可完成', () => {
+    const [,p] = demo(); p.open();
+    rows(p.el)[1].click();
+    p.pill.click();
+    change(document.activeElement,'4'); key('Escape');
+    assert(p.isOpen && p.effort === 'medium' && document.activeElement.textContent === 'Medium', '恢复原强度');
+    document.activeElement.click();
+    document.activeElement.click();
+    assert(!p.isOpen && p.effort === 'medium' && p.value === 'gemini-2-5-flash', '同档确认');
+  });
+  await test('单厂商选择新模型后点 Effort 才显示五个档位', async () => {
+    const [p] = demo(); p.open();
+    rows(p.el)[1].click();
+    const effort = rows(p.main.el).find(row => row.textContent.includes('Effort'));
+    effort.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert(p.isOpen && !p.sub && p.value === 'claude-opus-5-5', '选模型或悬停时保持折叠');
+    effort.click();
+    const levels = rows(document.activeElement);
+    assert(p.isOpen && levels.length === 5, '手动展开');
+    levels[2].click();
+    assert(!p.isOpen && p.effort === 'high', '选完收起');
+  });
+  await test('显式 closeOnSelect 保留两种原有行为', () => {
+    const p = mount({models:sample, levels:[{value:'low', label:'Low'}], closeOnSelect:true});
+    p.open(); key('Enter');
+    assert(!p.isOpen, '配置 true 立即收起');
+    p.update({closeOnSelect:false});
+    p.open(); key('Enter');
+    assert(p.isOpen && document.activeElement.getAttribute('aria-label') === 'Models', '配置 false 留在模型列表');
+  });
+  await test('保持展开并同步外部数据，禁用、销毁、重挂载', () => {
+    const p = mount({models:sample, value:'a', closeOnSelect:false});
+    p.open(); key('ArrowDown'); key('Enter');
+    assert(p.isOpen && p.value === 'c', '连续选择');
+    p.update({value:'a'});
+    assert(p.isOpen && p.trigger.innerText === 'Alpha', '外部值');
+    p.update({disabled:true}); p.open();
+    assert(!p.isOpen && p.trigger.disabled, '禁用');
+    p.destroy(); p.destroy();
+    assert(!host.childElementCount, '销毁残留');
+    const b = mount({models:[]}); b.open();
+    assert(b.el.querySelector('[role=status]'), '空目录');
+  });
+  await test('传入文本按纯文本渲染，重复 ID 被拒绝', () => {
+    const p = mount({models:[{id:'x',name:'<b>model</b>'}],value:'x'});
+    p.open();
+    assert(!host.querySelector('b') && p.trigger.textContent === '<b>model</b>', '文本转义');
+    let rejected = false;
+    try { p.update({models:[sample[0],sample[0]]}); } catch { rejected = true; }
+    assert(rejected && p.value === 'x' && p.isOpen, '拒绝异常更新');
+  });
+  await test('弹层随宿主主题改变，主菜单与子菜单均在视口内', async () => {
+    const [p] = demo();
+    host.className = 'light';
+    p.open(); key('End'); key('ArrowUp'); key('ArrowRight');
+    await tick(); await tick();
+    const light = getComputedStyle(p.trigger).getPropertyValue('--ams-paper');
+    host.className = 'dark';
+    assert(light !== getComputedStyle(p.trigger).getPropertyValue('--ams-paper'), '主题没有更新');
+    for (const panel of host.querySelectorAll('[role=dialog]')) {
+      const r = panel.getBoundingClientRect();
+      assert(r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, '越界');
+    }
+    document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    assert(!p.isOpen, '点击外部关闭');
+  });
+  document.title = errors ? 'FAIL' : 'PASS';
+  output.textContent += document.title + ' · ' + (count-errors) + '/' + count;
+</script>
+</html>
